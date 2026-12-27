@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Крестики · Нолики</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span>×</span><span>○</span></div>
+        <div class="brand-text">
+          <div class="brand-title">Крестики · Нолики</div>
+          <div class="brand-sub" id="connection-label">Подключение…</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="icon-btn" id="btn-theme" title="Сменить тему" aria-label="Сменить тему">🌙</button>
+        <button type="button" class="icon-btn hidden" id="btn-home" title="В главное меню" aria-label="В главное меню">🏠</button>
+        <div class="user-chip">
+          <span class="avatar" id="user-avatar">И</span>
+          <span class="user-name" id="user-name">Игрок</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- ГЛАВНОЕ МЕНЮ -->
+      <section class="screen" id="screen-menu">
+        <div class="hero">
+          <div class="hero-board" aria-hidden="true">
+            <span></span><span class="mini-x">×</span><span></span>
+            <span></span><span class="mini-o">○</span><span class="mini-x">×</span>
+            <span class="mini-o">○</span><span></span><span class="mini-x">×</span>
+          </div>
+          <h1>Крестики-нолики</h1>
+          <p>Сыграйте с компьютером или создайте приватную комнату и позовите друга</p>
+        </div>
+
+        <div class="menu-actions">
+          <button class="menu-card" id="btn-solo" type="button">
+            <span class="menu-icon">🤖</span>
+            <span class="menu-info">
+              <strong>Игра с компьютером</strong>
+              <small>Три уровня сложности, сразу без регистрации</small>
+            </span>
+            <span class="chevron">›</span>
+          </button>
+          <button class="menu-card" id="btn-online" type="button">
+            <span class="menu-icon">👥</span>
+            <span class="menu-info">
+              <strong>Играть с другом</strong>
+              <small>Создайте комнату с паролем или найдите комнату оппонента</small>
+            </span>
+            <span class="chevron">›</span>
+          </button>
+          <button class="menu-card hidden" id="btn-back-to-room" type="button">
+            <span class="menu-icon">🔄</span>
+            <span class="menu-info">
+              <strong>Вернуться в комнату</strong>
+              <small id="resume-room-name"></small>
+            </span>
+            <span class="chevron">›</span>
+          </button>
+        </div>
+
+        <p class="hint center">Вход выполняется автоматически через ваш аккаунт Telegram</p>
+      </section>
+
+      <!-- ИГРА С КОМПЬЮТЕРОМ -->
+      <section class="screen hidden" id="screen-solo">
+        <h2 class="section-title">Против компьютера</h2>
+
+        <div class="field-label">Сложность</div>
+        <div class="segmented" id="solo-difficulty">
+          <button type="button" data-difficulty="easy">Лёгкий</button>
+          <button type="button" data-difficulty="medium" class="active">Средний</button>
+          <button type="button" data-difficulty="hard">Непобедимый</button>
+        </div>
+
+        <div class="field-label">Ваш знак</div>
+        <div class="segmented" id="solo-symbol">
+          <button type="button" data-symbol="X" class="active">X · первый ход</button>
+          <button type="button" data-symbol="O">O · второй ход</button>
+        </div>
+
+        <div class="scoreboard">
+          <div class="score-item"><span id="score-win">0</span><small>Вы</small></div>
+          <div class="score-item"><span id="score-draw">0</span><small>Ничьи</small></div>
+          <div class="score-item"><span id="score-loss">0</span><small>Компьютер</small></div>
+        </div>
+
+        <div class="status-bar" id="solo-status">Ваш ход</div>
+
+        <div class="board-wrap">
+          <div class="board" id="solo-board" role="grid" aria-label="Игровое поле"></div>
+          <svg class="win-line hidden" id="solo-win-line" aria-hidden="true"><line></line></svg>
+        </div>
+
+        <button class="primary" id="btn-solo-new" type="button">Новая партия</button>
+        <button class="ghost" id="btn-solo-reset-score" type="button">Сбросить счёт</button>
+        <button class="ghost btn-to-menu" type="button">В главное меню</button>
+      </section>
+
+      <!-- ОНЛАЙН-ЛОББИ -->
+      <section class="screen hidden" id="screen-online">
+        <h2 class="section-title">Онлайн-игра</h2>
+
+        <div class="tabs" id="online-tabs">
+          <button type="button" class="tab active" data-tab="create">Создать комнату</button>
+          <button type="button" class="tab" data-tab="join">Найти комнату</button>
+        </div>
+
+        <div class="panel" id="panel-create">
+          <label class="field-label" for="create-name">Название комнаты</label>
+          <input id="create-name" type="text" maxlength="32" placeholder="Например: матч с Сашей" autocomplete="off">
+          <p class="hint">Друг найдёт комнату именно по этому названию</p>
+
+          <label class="field-label" for="create-password">Пароль комнаты</label>
+          <div class="input-action">
+            <input id="create-password" type="password" maxlength="64" placeholder="Минимум 4 символа" autocomplete="new-password">
+            <button type="button" class="eye" data-toggle="#create-password" aria-label="Показать пароль">👁</button>
+          </div>
+
+          <div class="field-label">Ваш знак</div>
+          <div class="segmented" id="create-symbol">
+            <button type="button" data-symbol="X" class="active">X · первый ход</button>
+            <button type="button" data-symbol="O">O · второй ход</button>
+          </div>
+
+          <button class="primary" id="btn-create-room" type="button">Создать комнату</button>
+          <p class="hint center">После создания сообщите другу название и пароль</p>
+        </div>
+
+        <div class="panel hidden" id="panel-join">
+          <label class="field-label" for="search-query">Поиск по названию</label>
+          <div class="input-action">
+            <input id="search-query" type="text" maxlength="32" placeholder="Название комнаты" autocomplete="off">
+            <button type="button" class="eye" id="btn-search" title="Найти" aria-label="Найти">🔍</button>
+          </div>
+
+          <div class="rooms-head">
+            <span>Найденные комнаты</span>
+            <button type="button" class="link-btn" id="btn-refresh">Обновить</button>
+          </div>
+          <div class="rooms-list" id="rooms-list"></div>
+
+          <div class="join-box hidden" id="join-box">
+            <div class="selected-room">
+              <span>Выбрана комната</span>
+              <strong id="selected-room-name"></strong>
+            </div>
+            <label class="field-label" for="join-password">Пароль комнаты</label>
+            <div class="input-action">
+              <input id="join-password" type="password" maxlength="64" placeholder="Введите пароль" autocomplete="off">
+              <button type="button" class="eye" data-toggle="#join-password" aria-label="Показать пароль">👁</button>
+            </div>
+            <button class="primary" id="btn-join-room" type="button">Войти в комнату</button>
+          </div>
+        </div>
+
+        <button class="ghost btn-to-menu" type="button">В главное меню</button>
+      </section>
+
+      <!-- КОМНАТА / ОНЛАЙН-ПАРТИЯ -->
+      <section class="screen hidden" id="screen-room">
+        <div class="room-header">
+          <div>
+            <div class="room-label">КОМНАТА</div>
+            <h2 id="room-name">—</h2>
+          </div>
+          <button type="button" class="icon-btn" id="btn-copy-name" title="Скопировать название" aria-label="Скопировать название">📋</button>
+        </div>
+
+        <div class="players-row" id="room-players"></div>
+        <div class="status-bar" id="room-status"></div>
+
+        <div class="board-wrap">
+          <div class="board" id="room-board" role="grid" aria-label="Игровое поле"></div>
+          <svg class="win-line hidden" id="room-win-line" aria-hidden="true"><line></line></svg>
+        </div>
+
+        <div class="room-actions">
+          <button class="primary hidden" id="btn-rematch" type="button">Реванш</button>
+          <button class="ghost" id="btn-leave" type="button">Покинуть комнату</button>
+          <button class="ghost btn-to-menu" type="button">В главное меню</button>
+        </div>
+        <p class="hint center" id="room-hint">Скопируйте название комнаты и отправьте другу вместе с паролем</p>
+      </section>
+    </main>
+
+    <div class="toast hidden" id="toast" role="status"></div>
+  </div>
+
+  <script src="/game.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
