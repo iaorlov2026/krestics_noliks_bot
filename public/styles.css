@@ -103,7 +103,7 @@ button, input {
   backdrop-filter: blur(12px);
 }
 
-.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
 
 .brand-mark {
   width: 36px;
@@ -121,18 +121,32 @@ button, input {
 .brand-mark span:first-child { color: var(--x-color); }
 .brand-mark span:last-child { color: var(--o-color); }
 
-.brand-text { min-width: 0; }
-.brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.2px; }
-.brand-sub { font-size: 11px; color: var(--hint); margin-top: 1px; }
+.brand-text { min-width: 0; overflow: hidden; }
+.brand-title {
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand-sub {
+  font-size: 11px;
+  color: var(--hint);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-.topbar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; min-width: 0; }
 
 .user-chip {
   display: flex;
   align-items: center;
   gap: 7px;
-  flex: none;
-  max-width: 45%;
+  flex: 0 1 auto;
+  min-width: 0;
   background: var(--secondary-bg);
   border-radius: 999px;
   padding: 4px 10px 4px 4px;
@@ -141,6 +155,7 @@ button, input {
 .avatar {
   width: 26px;
   height: 26px;
+  flex: none;
   border-radius: 50%;
   background: var(--link);
   color: #fff;
@@ -156,6 +171,7 @@ button, input {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .content {
@@ -554,6 +570,13 @@ input:focus { border-color: var(--link); }
   font-size: 13.5px;
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+/* На узких экранах (телефон в Telegram) прячем текстовый логотип, чтобы
+   имя игрока в шапке помещалось целиком, а не обрезалось до одной буквы. */
+@media (max-width: 480px) {
+  .brand-text { display: none; }
+  .user-chip { max-width: calc(100vw - 170px); }
 }
 
 @media (max-width: 360px) {

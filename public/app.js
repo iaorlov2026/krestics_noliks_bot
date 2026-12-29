@@ -17,7 +17,6 @@
     authFailed: false,
     reconnectDelay: 600,
     reconnectTimer: null,
-    pollTimer: null,
     room: null,
     onlineTab: 'create',
     selectedRoom: null,
@@ -147,60 +146,26 @@
     }
   }
 
-  const SERVERLESS_ROUTES = {
-    'GET /api/me': 'me',
-    'GET /api/rooms': 'listRooms',
-    'POST /api/rooms': 'createRoom',
-    'POST /api/rooms/join': 'joinRoom',
-    'POST /api/rooms/leave': 'leaveRoom',
-    'GET /api/roomState': 'roomState',
-    'POST /api/move': 'makeMove',
-    'POST /api/rematch': 'rematch',
-  };
-
-  function serverlessCall(name, input) {
-    return new Promise((resolve, reject) => {
-      if (!tg || !tg.Serverless || typeof tg.Serverless.call !== 'function') {
-        reject(new Error('Серверная часть недоступна'));
-        return;
-      }
-      tg.Serverless.call(name, input || {}, (err, result) => {
-        if (err) reject(new Error(err.message || `Ошибка сервера (${err.status || ''})`));
-        else resolve(result);
-      });
-    });
-  }
-
   async function api(url, options) {
     const opts = options || {};
-
-    // В Telegram Serverless нет Express и WebSocket: запросы идут через
-    // Telegram.WebApp.Serverless.call, а initData проверяется самой платформой.
-    if (state.mode === 'serverless') {
-      const path = url.split('?')[0];
-      const name = SERVERLESS_ROUTES[(opts.method || 'GET') + ' ' + path];
-      if (!name) throw new Error('Неизвестный запрос: ' + path);
-      let input = {};
-      if (opts.body) {
-        try { input = JSON.parse(opts.body); } catch { input = {}; }
-      } else if (url.includes('?')) {
-        const q = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('q');
-        if (q) input.q = q;
-      }
-      return serverlessCall(name, input);
-    }
-
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+
     if (state.mode === 'dev') {
       headers['X-Dev-User-Id'] = state.devId;
       headers['X-Dev-User-Name'] = encodeURIComponent(state.devName);
     } else if (tg && tg.initData) {
       headers['X-Telegram-Init-Data'] = tg.initData;
     }
+
     const res = await fetch(url, Object.assign({}, opts, { headers }));
     let data = {};
     try { data = await res.json(); } catch { /* пустой ответ */ }
-    if (!res.ok) throw new Error(data.error || `Ошибка сервера (${res.status})`);
+    if (!res.ok) {
+      const error = new Error(data.error || `Ошибка сервера (${res.status})`);
+      error.status = res.status;
+      error.code = data.code;
+      throw error;
+    }
     return data;
   }
 
@@ -616,20 +581,6 @@
   }
 
   async function submitMove(index) {
-    if (state.mode === 'serverless') {
-      try {
-        const data = await api('/api/move', {
-          method: 'POST',
-          body: JSON.stringify({ index }),
-        });
-        if (data.room) enterRoom(data.room);
-      } catch (err) {
-        toast(err.message);
-        haptic('notification', 'error');
-        syncRoomState(true);
-      }
-      return;
-    }
     if (!state.authed || !state.ws || state.ws.readyState !== 1) {
       toast('Нет соединения с сервером, подождите…');
       return;
@@ -638,15 +589,6 @@
   }
 
   async function submitRematch() {
-    if (state.mode === 'serverless') {
-      try {
-        const data = await api('/api/rematch', { method: 'POST' });
-        if (data.room) enterRoom(data.room);
-      } catch (err) {
-        toast(err.message);
-      }
-      return;
-    }
     if (state.ws && state.ws.readyState === 1) {
       state.ws.send(JSON.stringify({ type: 'rematch' }));
     } else {
@@ -654,7 +596,7 @@
     }
   }
 
-  /* ---------- Синхронизация (WebSocket локально / опрос на Telegram Serverless) ---------- */
+  /* ---------- Синхронизация через WebSocket ---------- */
 
   function authPayload() {
     if (state.mode === 'dev') {
@@ -664,7 +606,7 @@
   }
 
   function scheduleReconnect() {
-    if (state.authFailed || state.mode === 'serverless') return;
+    if (state.authFailed) return;
     clearTimeout(state.reconnectTimer);
     state.reconnectTimer = setTimeout(connectWS, state.reconnectDelay);
     state.reconnectDelay = Math.min(state.reconnectDelay * 1.6, 8000);
@@ -702,7 +644,7 @@
   }
 
   function connectWS() {
-    if (state.mode === 'serverless' || state.authFailed) return;
+    if (state.authFailed) return;
     if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     let ws;
@@ -735,39 +677,6 @@
       setConnectionLabel('Переподключение…');
       scheduleReconnect();
     };
-  }
-
-  async function syncRoomState(silent) {
-    if (state.mode !== 'serverless' || !state.authed) return;
-    try {
-      const data = await api('/api/roomState');
-      const room = data.room || null;
-      if (room) {
-        enterRoom(room);
-      } else if (state.room) {
-        state.room = null;
-        $('join-box').classList.add('hidden');
-        state.selectedRoom = null;
-        if (state.screen === 'room') {
-          showScreen('online');
-          toast('Комната недоступна');
-        } else {
-          updateResumeButton();
-        }
-      }
-    } catch (err) {
-      if (!silent) toast(err.message);
-    }
-  }
-
-  function startPolling() {
-    if (state.mode !== 'serverless' || state.pollTimer) return;
-    state.pollTimer = setInterval(() => {
-      syncRoomState(true);
-      if (state.screen === 'online' && state.onlineTab === 'join') {
-        loadRooms($('search-query').value).catch(() => {});
-      }
-    }, 1500);
   }
 
   /* ---------- Привязка событий и запуск ---------- */
@@ -889,26 +798,6 @@
     state.theme = loadTheme();
     initTelegram();
     bindEvents();
-
-    // Внутри Telegram Mini App, размещённого на Telegram Serverless,
-    // бэкенд вызывается через Telegram.WebApp.Serverless.call (без Express/WS).
-    const hasServerless = Boolean(tg && tg.Serverless && typeof tg.Serverless.call === 'function');
-    if (hasServerless) {
-      state.mode = 'serverless';
-      try {
-        const me = await api('/api/me');
-        setUser(me.user);
-        state.authed = true;
-        setConnectionLabel('Онлайн');
-        const room = await api('/api/roomState').then((d) => d.room).catch(() => null);
-        if (room) enterRoom(room);
-        startPolling();
-      } catch (err) {
-        setConnectionLabel('Ошибка');
-        toast(err.message || 'Не удалось подключиться к серверу');
-      }
-      return;
-    }
 
     try {
       const health = await api('/api/health');

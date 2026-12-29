@@ -102,7 +102,15 @@ app.post('/api/rooms/leave', (req, res) => {
 app.get('/game.js', (req, res) => {
   res.type('application/javascript').sendFile(path.join(__dirname, 'src', 'game.js'));
 });
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    // Telegram WebView aggressively caches static files; always revalidate so
+    // updates to app.js / styles.css reach users without reinstalling the app.
+    if (/\.(?:html|js|css)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+  },
+}));
 
 app.use((err, req, res, next) => {
   const status = err.status || 500;
