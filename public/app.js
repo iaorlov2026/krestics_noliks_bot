@@ -18,11 +18,23 @@
     reconnectDelay: 600,
     reconnectTimer: null,
     room: null,
+    roomKey: '',
+    syncTimer: null,
+    syncBusy: false,
+    syncPaused: false,
+    syncTick: 0,
     onlineTab: 'create',
     selectedRoom: null,
+    createMode: 'regular',
     createSymbol: 'X',
+    createDW: { total: 4, npc: 2 },
+    roomDwSelected: -1,
+    roomDwKey: '',
+    roomDwFlashSeq: -1,
     solo: {
+      mode: 'regular',
       board: G.createBoard(),
+      nextBoard: null,
       human: 'X',
       difficulty: 'medium',
       last: -1,
@@ -30,6 +42,10 @@
       over: false,
       result: null,
       scores: { win: 0, draw: 0, loss: 0 },
+      dwTotal: 4,
+      dw: null,
+      dwSelected: -1,
+      dwFlashSeq: -1,
     },
     aiTimer: null,
   };
@@ -223,6 +239,233 @@
     requestAnimationFrame(() => drawWinLine(boardEl, svgEl, winLine));
   }
 
+  function modeName(mode) {
+    if (mode === 'super') return 'Супер 9×9';
+    if (mode === 'dicewars') return 'DiceWars';
+    return 'Обычные';
+  }
+
+  /**
+   * Отрисовка супер-поля: 9 малых досок по 9 клеток.
+   * opts: { view, allowedBoards, last, interactive, onCell, globalWinLine }
+   */
+  function renderSuperBoard(container, board, opts) {
+    const view = opts.view;
+    const allowed = opts.allowedBoards || [];
+    const last = typeof opts.last === 'number' ? opts.last : -1;
+    const globalWinLine = opts.globalWinLine || null;
+    container.innerHTML = '';
+
+    for (let b = 0; b < 9; b++) {
+      const local = view.localResults[b];
+      const boardEl = document.createElement('div');
+      let boardClass = 'super-board';
+      if (local) {
+        if (local.winner === 'draw') boardClass += ' drawn';
+        else boardClass += local.winner === 'X' ? ' won-x' : ' won-o';
+      }
+      if (!view.over && allowed.includes(b)) boardClass += ' allowed';
+      if (globalWinLine && globalWinLine.includes(b)) boardClass += ' global-win';
+      boardEl.className = boardClass;
+      boardEl.dataset.board = String(b);
+      boardEl.setAttribute('role', 'group');
+      boardEl.setAttribute('aria-label', `Малое поле ${b + 1}`);
+
+      for (let c = 0; c < 9; c++) {
+        const index = b * 9 + c;
+        const value = board[index];
+        const cell = document.createElement('button');
+        let cellClass = 'super-cell';
+        if (value) cellClass += ' ' + value.toLowerCase();
+        if (index === last) cellClass += ' last';
+        cell.type = 'button';
+        cell.className = cellClass;
+        cell.dataset.index = String(index);
+        cell.dataset.board = String(b);
+        cell.setAttribute('role', 'gridcell');
+        if (value) cell.innerHTML = markSVG(value);
+        const canClick = Boolean(opts.interactive) && !local && !value && allowed.includes(b);
+        cell.disabled = !canClick;
+        cell.setAttribute('aria-label', `Поле ${b + 1}, клетка ${c + 1}${value ? ', ' + value : ''}`);
+        if (canClick) cell.addEventListener('click', () => opts.onCell(index));
+        boardEl.appendChild(cell);
+      }
+
+      if (local) {
+        const stamp = document.createElement('div');
+        stamp.className = 'board-stamp ' + (local.winner === 'draw' ? 'draw' : local.winner);
+        stamp.textContent = local.winner === 'draw' ? '=' : local.winner;
+        stamp.setAttribute('aria-hidden', 'true');
+        boardEl.appendChild(stamp);
+      }
+      container.appendChild(boardEl);
+    }
+  }
+
+  /** Подсказка под супер-полем: куда разрешён следующий ход и счёт малых полей. */
+  function superBoardNote(view, waiting) {
+    if (waiting) return 'Партия начнётся после входа второго игрока';
+    if (view.over) {
+      const score = `Малые поля: X — ${view.localWins.X}, O — ${view.localWins.O}`;
+      return view.winLine ? `Три малых поля в ряд! · ${score}` : score;
+    }
+    if (view.allowedBoards.length === 1) {
+      return 'Следующий ход — в выделенном малом поле';
+    }
+    return 'Свободный выбор: следующий ход — в любом выделенном открытом поле';
+  }
+
+  /* ---------- DiceWars: отрисовка и вспомогательные функции ---------- */
+
+  const DW_PIP_MAP = {
+    1: [[0, 0]],
+    2: [[-1, -1], [1, 1]],
+    3: [[-1, -1], [0, 0], [1, 1]],
+    4: [[-1, -1], [1, -1], [-1, 1], [1, 1]],
+    5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
+    6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
+  };
+
+  function dwPlural(n, forms) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return forms[0];
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+    return forms[2];
+  }
+
+  function dwColor(playerIndex) {
+    const colors = G.DW_COLORS || [];
+    return colors[((playerIndex % colors.length) + colors.length) % colors.length] || '#888888';
+  }
+
+  /** Разметка кубиков внутри области: сетка из N кубиков с точками. */
+  function dwDiceMarkup(count, cx, cy, territoryId) {
+    const n = Math.max(1, Math.min(8, count));
+    const cols = n <= 3 ? n : (n === 4 ? 2 : 3);
+    const die = n === 1 ? 14 : (n === 2 ? 10.5 : 9.2);
+    const gap = 1.3;
+    const rows = Math.ceil(n / cols);
+    const gridH = rows * die + (rows - 1) * gap;
+    const top = cy - gridH / 2;
+    const parts = ['<g class="dw-dice">'];
+    let idx = 0;
+    for (let r = 0; r < rows; r++) {
+      const inRow = r === rows - 1 ? n - r * cols : cols;
+      const rowW = inRow * die + (inRow - 1) * gap;
+      const startX = cx - rowW / 2;
+      for (let c = 0; c < inRow; c++) {
+        const x = startX + c * (die + gap);
+        const y = top + r * (die + gap);
+        const face = 1 + ((territoryId * 5 + idx * 3 + 2) % 6);
+        parts.push('<rect x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + die + '" height="' + die +
+          '" rx="' + (die * 0.2).toFixed(2) + '"></rect>');
+        for (const pip of DW_PIP_MAP[face]) {
+          parts.push('<circle cx="' + (x + die / 2 + pip[0] * die * 0.27).toFixed(2) +
+            '" cy="' + (y + die / 2 + pip[1] * die * 0.27).toFixed(2) +
+            '" r="' + (die * 0.115).toFixed(2) + '"></circle>');
+        }
+        idx++;
+      }
+    }
+    parts.push('</g>');
+    return parts.join('');
+  }
+
+  /**
+   * Рисует карту DiceWars в SVG.
+   * opts: { selected, targets, canSelect, human, flash, onTerritory(tid) }
+   */
+  function renderDiceMap(svg, dw, opts) {
+    const map = G.getDiceWarsMap(dw.seed);
+    const selected = typeof opts.selected === 'number' ? opts.selected : -1;
+    const targets = opts.targets || [];
+    const canSelect = Boolean(opts.canSelect);
+    const human = typeof opts.human === 'number' ? opts.human : -1;
+    const parts = [];
+    for (const t of map.territories) {
+      const owner = dw.owner[t.id];
+      const ownerPlayer = dw.players[owner];
+      const ownerColor = ownerPlayer ? ownerPlayer.color : owner;
+      parts.push(
+        '<g class="dw-territory" data-t="' + t.id + '" data-owner="' + owner + '" data-dice="' + dw.dice[t.id] + '">' +
+        '<path class="dw-poly" d="' + t.path + '" fill="' + dwColor(ownerColor) + '"></path>' +
+        dwDiceMarkup(dw.dice[t.id], t.cx, t.cy, t.id) +
+        '</g>'
+      );
+    }
+    for (const tid of targets) {
+      parts.push('<path class="dw-overlay target" data-overlay="' + tid + '" d="' + map.territories[tid].path + '"></path>');
+    }
+    if (selected >= 0 && selected < map.territories.length) {
+      parts.push('<path class="dw-overlay selected" data-overlay="' + selected + '" d="' + map.territories[selected].path + '"></path>');
+    }
+    svg.innerHTML = parts.join('');
+
+    const la = dw.lastAction;
+    svg.querySelectorAll('.dw-territory').forEach((el) => {
+      const tid = Number(el.dataset.t);
+      const owner = dw.owner[tid];
+      if (canSelect && owner === human && dw.dice[tid] >= 2) el.classList.add('can-select');
+      if (tid === selected) el.classList.add('selected');
+      if (targets.indexOf(tid) !== -1) el.classList.add('target');
+      if (opts.flash && la && la.type === 'attack') {
+        if (la.captured && la.to === tid) el.classList.add('last-captured');
+        else if (!la.captured && la.from === tid) el.classList.add('last-repelled');
+      }
+      if (el.classList.contains('can-select') || el.classList.contains('target')) {
+        el.addEventListener('click', () => opts.onTerritory(tid));
+      }
+    });
+  }
+
+  /** Строка легенды для одиночной игры (все игроки). */
+  function dwLegendHTML(dw, viewerIndex) {
+    const stats = G.getDiceWarsStats(dw);
+    let html = '';
+    for (let i = 0; i < dw.players.length; i++) {
+      const p = dw.players[i];
+      const st = stats[i];
+      const active = dw.status === 'playing' && dw.turn === i;
+      const name = i === viewerIndex ? 'Вы' : p.name;
+      let cls = 'dw-player';
+      if (active) cls += ' active';
+      if (!p.alive) cls += ' dead';
+      let statsText = '';
+      if (!p.alive) statsText = 'выбыл';
+      else statsText = st.territories + ' обл. · ' + st.dice + ' куб. · +' + st.income;
+      html += '<div class="' + cls + '" data-p="' + i + '">' +
+        '<span class="dw-swatch" style="background:' + dwColor(p.color) + '"></span>' +
+        '<span class="dw-player-name">' + escapeHTML(name) + '</span>' +
+        '<span class="dw-player-stats">' + escapeHTML(statsText) + '</span></div>';
+    }
+    return html;
+  }
+
+  /** Текстовое описание последнего действия DiceWars для подсказки под картой. */
+  function dwLastActionText(dw, viewer) {
+    const la = dw.lastAction;
+    if (!la) return '';
+    const nm = (i) => (i === viewer ? 'Вы' : (dw.players[i] ? dw.players[i].name : 'Игрок'));
+    if (la.type === 'start') {
+      return 'Партия началась. Первый ход — ' + nm(la.player) + '.';
+    }
+    if (la.type === 'attack') {
+      let text = nm(la.player) + ': ' + la.attackDice + ' к. (' + la.attackRoll + ') против ' +
+        nm(la.defender) + ' ' + la.defendDice + ' к. (' + la.defendRoll + ') — ' +
+        (la.captured ? 'область захвачена!' : 'атака отбита.');
+      if (la.eliminated) text += ' ' + nm(la.defender) + ' выбывает из игры!';
+      return text;
+    }
+    if (la.type === 'endTurn') {
+      let text = nm(la.player) + ' завершает ход, доход +' + la.bonus + ' к.';
+      if (la.finished) text += ' Партия завершена.';
+      else if (la.nextPlayer != null) text += ' Ход переходит: ' + nm(la.nextPlayer) + '.';
+      return text;
+    }
+    return '';
+  }
+
   /* ---------- Навигация ---------- */
 
   function updateResumeButton() {
@@ -268,6 +511,18 @@
 
   function renderSoloStatus() {
     const s = state.solo;
+    if (s.mode === 'dicewars' && s.dw) {
+      const dw = s.dw;
+      if (dw.status === 'finished') {
+        if (dw.winner === 0) setSoloStatus('Вы победили! 🎉', 'win');
+        else setSoloStatus('Победил ' + (dw.players[dw.winner] ? dw.players[dw.winner].name : 'компьютер'), 'lose');
+      } else if (dw.turn === 0) {
+        setSoloStatus('Ваш ход');
+      } else {
+        setSoloStatus('Ход компьютера: ' + (dw.players[dw.turn] ? dw.players[dw.turn].name : ''));
+      }
+      return;
+    }
     if (s.result) {
       if (s.result.winner === 'draw') setSoloStatus('Ничья', 'draw');
       else if (s.result.winner === s.human) setSoloStatus('Вы победили! 🎉', 'win');
@@ -279,26 +534,213 @@
     }
   }
 
+  function soloGameResult() {
+    const s = state.solo;
+    if (s.mode === 'super') {
+      const view = G.getSuperView(s.board, s.nextBoard);
+      if (!view.over) return null;
+      return { winner: view.winner, line: view.winLine };
+    }
+    const result = G.getResult(s.board);
+    return result ? { winner: result.winner, line: result.line } : null;
+  }
+
   function renderSolo() {
     const s = state.solo;
+    const isSuper = s.mode === 'super';
+    const isDice = s.mode === 'dicewars';
+
+    document.querySelectorAll('#solo-mode button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === s.mode);
+    });
+    $('solo-rules').classList.toggle('hidden', !isSuper);
+    $('solo-dw-rules').classList.toggle('hidden', !isDice);
+    $('solo-difficulty').classList.toggle('hidden', false);
+    const hardBtn = $('solo-difficulty').querySelector('[data-difficulty="hard"]');
+    if (hardBtn) hardBtn.textContent = isDice ? 'Сложный' : 'Непобедимый';
+    $('solo-symbol-block').classList.toggle('hidden', isDice);
+    $('solo-dw-settings').classList.toggle('hidden', !isDice);
+    $('solo-regular-wrap').classList.toggle('hidden', s.mode !== 'regular');
+    $('solo-super-wrap').classList.toggle('hidden', !isSuper);
+    $('solo-dw-wrap').classList.toggle('hidden', !isDice);
+    $('solo-board-note').classList.toggle('hidden', !isSuper);
+    $('solo-dw-note').classList.toggle('hidden', !isDice);
+
+    const scoreboard = $('solo-scoreboard');
+    if (scoreboard) scoreboard.classList.toggle('two-cols', isDice);
+    const drawItem = $('score-draw-item');
+    if (drawItem) drawItem.classList.toggle('hidden', isDice);
+
+    if (isDice) {
+      $('solo-dw-total').querySelectorAll('button').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.total) === s.dwTotal);
+      });
+      const bots = Math.max(0, s.dwTotal - 1);
+      $('solo-dw-players-hint').textContent = 'Вы и ' + bots + ' ' +
+        dwPlural(bots, ['компьютер', 'компьютера', 'компьютеров']);
+    }
+
     $('score-win').textContent = String(s.scores.win);
     $('score-draw').textContent = String(s.scores.draw);
     $('score-loss').textContent = String(s.scores.loss);
     renderSoloStatus();
-    renderBoard(
-      $('solo-board'),
-      $('solo-win-line'),
-      s.board,
-      s.result ? s.result.line : null,
-      s.last,
-      !s.over && !s.thinking && soloTurn() === s.human,
-      onSoloCell
-    );
+
+    if (isDice) {
+      renderSoloDice();
+      return;
+    }
+    if (isSuper) {
+      const view = G.getSuperView(s.board, s.nextBoard);
+      const running = !s.over && !view.over;
+      const interactive = running && !s.thinking && soloTurn() === s.human;
+      renderSuperBoard($('solo-super-board'), s.board, {
+        view,
+        allowedBoards: running ? view.allowedBoards : [],
+        last: s.last,
+        interactive,
+        globalWinLine: s.result ? s.result.line : null,
+        onCell: onSoloCell,
+      });
+      $('solo-board-note').textContent = superBoardNote(view, false);
+    } else {
+      renderBoard(
+        $('solo-board'),
+        $('solo-win-line'),
+        s.board,
+        s.result ? s.result.line : null,
+        s.last,
+        !s.over && !s.thinking && soloTurn() === s.human,
+        onSoloCell
+      );
+    }
+  }
+
+  /* ---------- DiceWars: одиночная игра ---------- */
+
+  function renderSoloDice() {
+    const s = state.solo;
+    const dw = s.dw;
+    const svg = $('solo-dw-map');
+    const legend = $('solo-dw-legend');
+    const endBtn = $('solo-dw-end-turn');
+    const note = $('solo-dw-note');
+    if (!dw) {
+      legend.innerHTML = '';
+      svg.innerHTML = '';
+      endBtn.disabled = true;
+      note.textContent = '';
+      return;
+    }
+    const human = 0;
+    const playing = dw.status === 'playing';
+    const interactive = playing && !s.over && !s.thinking && dw.turn === human;
+    let selected = -1;
+    if (interactive && s.dwSelected >= 0 && dw.owner[s.dwSelected] === human &&
+        dw.dice[s.dwSelected] >= 2 && G.getDiceWarsTargets(dw, s.dwSelected).length) {
+      selected = s.dwSelected;
+    }
+    if (selected < 0) s.dwSelected = -1;
+    const targets = selected >= 0 ? G.getDiceWarsTargets(dw, selected) : [];
+    const la = dw.lastAction;
+    const flash = Boolean(la && la.type === 'attack' && la.seq !== s.dwFlashSeq);
+    renderDiceMap(svg, dw, {
+      selected,
+      targets,
+      canSelect: interactive,
+      human,
+      flash,
+      onTerritory: onSoloDiceTerritory,
+    });
+    if (la) s.dwFlashSeq = la.seq;
+    legend.innerHTML = dwLegendHTML(dw, human);
+    endBtn.disabled = !interactive;
+
+    if (dw.status === 'finished') {
+      note.textContent = 'Партия завершена. Нажмите «Новая партия», чтобы сыграть ещё раз.';
+    } else if (interactive) {
+      if (selected >= 0) {
+        note.textContent = 'Область выделена. Атакуйте соседнюю чужую область с пунктирной рамкой или выберите другую свою область.';
+      } else {
+        note.textContent = dwLastActionText(dw, human) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
+      }
+    } else {
+      note.textContent = dwLastActionText(dw, human) || 'Ход компьютера…';
+    }
+  }
+
+  function onSoloDiceTerritory(id) {
+    const s = state.solo;
+    const dw = s.dw;
+    if (!dw || s.over || s.thinking || dw.status !== 'playing' || dw.turn !== 0) return;
+    if (dw.owner[id] === 0) {
+      if (dw.dice[id] >= 2 && G.getDiceWarsTargets(dw, id).length) {
+        s.dwSelected = s.dwSelected === id ? -1 : id;
+      } else {
+        s.dwSelected = -1;
+      }
+      haptic('impact', 'light');
+      renderSolo();
+      return;
+    }
+    if (s.dwSelected >= 0) {
+      const targets = G.getDiceWarsTargets(dw, s.dwSelected);
+      if (targets.indexOf(id) !== -1) {
+        const next = G.diceWarsAttack(dw, 0, s.dwSelected, id);
+        if (!next) return;
+        s.dw = next;
+        s.dwSelected = -1;
+        haptic('impact', 'medium');
+        afterSoloDiceAction();
+      }
+    }
+  }
+
+  function onSoloDiceEndTurn() {
+    const s = state.solo;
+    const dw = s.dw;
+    if (!dw || s.over || s.thinking || dw.status !== 'playing' || dw.turn !== 0) return;
+    const next = G.diceWarsEndTurn(dw, 0);
+    if (!next) return;
+    s.dw = next;
+    s.dwSelected = -1;
+    haptic('impact', 'light');
+    afterSoloDiceAction();
+  }
+
+  function finishSoloDice() {
+    const s = state.solo;
+    const dw = s.dw;
+    s.over = true;
+    s.thinking = false;
+    s.result = { winner: dw.winner === 0 ? 'human' : 'ai', player: dw.winner };
+    if (dw.winner === 0) s.scores.win++;
+    else s.scores.loss++;
+    haptic('notification', dw.winner === 0 ? 'success' : 'error');
+    renderSolo();
+  }
+
+  function afterSoloDiceAction() {
+    const s = state.solo;
+    const dw = s.dw;
+    if (!dw) return;
+    if (dw.status === 'finished') {
+      finishSoloDice();
+      return;
+    }
+    if (dw.turn === 0) {
+      s.thinking = false;
+      renderSolo();
+      return;
+    }
+    s.thinking = true;
+    renderSolo();
+    clearTimeout(state.aiTimer);
+    state.aiTimer = setTimeout(aiSoloMove, 520);
   }
 
   function finishSoloOrContinue() {
     const s = state.solo;
-    const result = G.getResult(s.board);
+    const result = soloGameResult();
     if (result) {
       s.over = true;
       s.result = result;
@@ -323,8 +765,19 @@
 
   function onSoloCell(index) {
     const s = state.solo;
-    if (s.over || s.thinking || s.board[index] || soloTurn() !== s.human) return;
-    s.board = G.applyMove(s.board, index, s.human);
+    if (s.over || s.thinking || soloTurn() !== s.human) return;
+
+    if (s.mode === 'super') {
+      const res = G.applySuperMove(s.board, s.nextBoard, index, s.human);
+      if (!res) return;
+      s.board = res.board;
+      s.nextBoard = res.nextBoard;
+    } else {
+      if (s.board[index]) return;
+      const next = G.applyMove(s.board, index, s.human);
+      if (!next) return;
+      s.board = next;
+    }
     s.last = index;
     haptic('impact', 'light');
     finishSoloOrContinue();
@@ -332,12 +785,61 @@
 
   function aiSoloMove() {
     const s = state.solo;
+    if (s.mode === 'dicewars') {
+      const dw = s.dw;
+      if (!dw || s.over || dw.status !== 'playing') return;
+      if (dw.turn === 0) {
+        s.thinking = false;
+        renderSolo();
+        return;
+      }
+      const player = dw.turn;
+      const action = G.chooseDiceWarsAIAction(dw, player, s.difficulty);
+      let next = null;
+      if (action.type === 'attack') next = G.diceWarsAttack(dw, player, action.from, action.to);
+      if (!next) next = G.diceWarsEndTurn(dw, player);
+      if (!next) {
+        s.thinking = false;
+        renderSolo();
+        return;
+      }
+      s.dw = next;
+      if (next.status === 'finished') {
+        finishSoloDice();
+        return;
+      }
+      if (next.turn === 0) {
+        s.thinking = false;
+        haptic('impact', 'light');
+        renderSolo();
+      } else {
+        s.thinking = true;
+        renderSolo();
+        clearTimeout(state.aiTimer);
+        state.aiTimer = setTimeout(aiSoloMove, 560);
+      }
+      return;
+    }
+
     s.thinking = false;
     if (s.over) return;
     const ai = G.other(s.human);
-    const index = G.chooseAIMove(s.board, ai, s.difficulty);
-    if (index < 0) return;
-    s.board = G.applyMove(s.board, index, ai);
+    let index;
+    if (s.mode === 'super') {
+      index = G.chooseSuperAIMove(s.board, s.nextBoard, ai, s.difficulty);
+      const res = index >= 0 ? G.applySuperMove(s.board, s.nextBoard, index, ai) : null;
+      if (!res) {
+        s.thinking = false;
+        renderSolo();
+        return;
+      }
+      s.board = res.board;
+      s.nextBoard = res.nextBoard;
+    } else {
+      index = G.chooseAIMove(s.board, ai, s.difficulty);
+      if (index < 0) return;
+      s.board = G.applyMove(s.board, index, ai);
+    }
     s.last = index;
     haptic('impact', 'light');
     finishSoloOrContinue();
@@ -346,7 +848,27 @@
   function startSolo() {
     const s = state.solo;
     clearTimeout(state.aiTimer);
-    s.board = G.createBoard();
+    s.dwSelected = -1;
+    s.dwFlashSeq = -1;
+    if (s.mode === 'dicewars') {
+      const total = Math.max(G.DW_MIN_PLAYERS, Math.min(G.DW_MAX_PLAYERS, Number(s.dwTotal) || 4));
+      s.dwTotal = total;
+      const players = [{ name: 'Вы', isNpc: false }];
+      for (let i = 1; i < total; i++) players.push({ name: 'Бот ' + i, isNpc: true });
+      s.dw = G.createDiceWarsState({ players });
+      s.board = G.createBoard();
+      s.nextBoard = null;
+      s.last = -1;
+      s.over = false;
+      s.result = null;
+      s.thinking = s.dw.turn !== 0;
+      renderSolo();
+      if (s.thinking) state.aiTimer = setTimeout(aiSoloMove, 640);
+      return;
+    }
+    s.dw = null;
+    s.board = s.mode === 'super' ? G.createSuperBoard() : G.createBoard();
+    s.nextBoard = null;
     s.last = -1;
     s.over = false;
     s.result = null;
@@ -358,6 +880,52 @@
   }
 
   /* ---------- Онлайн-лобби ---------- */
+
+  function syncCreateModeUI() {
+    const isDice = state.createMode === 'dicewars';
+    document.querySelectorAll('#create-mode button').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === state.createMode);
+    });
+    $('create-rules').classList.toggle('hidden', state.createMode !== 'super');
+    $('create-dw-rules').classList.toggle('hidden', !isDice);
+    $('create-dw-settings').classList.toggle('hidden', !isDice);
+    $('create-symbol-block').classList.toggle('hidden', isDice);
+    if (isDice) updateCreateDWUI();
+  }
+
+  /** Настройки DiceWars при создании комнаты: число сторон и количество NPC. */
+  function updateCreateDWUI() {
+    const dw = state.createDW;
+    dw.total = Math.max(2, Math.min(8, Number(dw.total) || 4));
+    dw.npc = Math.max(0, Math.min(dw.total - 1, Number(dw.npc) || 0));
+
+    $('create-dw-total').querySelectorAll('button').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.total) === dw.total);
+    });
+
+    const npcBox = $('create-dw-npc');
+    npcBox.innerHTML = '';
+    for (let n = 0; n <= dw.total - 1; n++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.npc = String(n);
+      btn.textContent = String(n);
+      if (n === dw.npc) btn.classList.add('active');
+      npcBox.appendChild(btn);
+    }
+
+    const humans = dw.total - dw.npc;
+    const others = humans - 1;
+    let summary;
+    if (humans === 1) {
+      summary = 'Людей: 1 (только вы) · NPC: ' + dw.npc + '. Партия начнётся сразу после создания комнаты.';
+    } else {
+      summary = 'Людей: ' + humans + ' (вы и ещё ' + others + ' ' +
+        dwPlural(others, ['игрок', 'игрока', 'игроков']) + ') · NPC: ' + dw.npc +
+        '. Партия начнётся, когда все люди войдут в комнату.';
+    }
+    $('create-dw-summary').textContent = summary;
+  }
 
   function setOnlineTab(tab) {
     state.onlineTab = tab;
@@ -382,6 +950,7 @@
   function selectRoom(room) {
     state.selectedRoom = room;
     $('selected-room-name').textContent = room.name;
+    $('selected-room-mode').textContent = modeName(room.mode);
     $('join-box').classList.remove('hidden');
     $('join-password').value = '';
     document.querySelectorAll('.room-item').forEach((el) => {
@@ -403,22 +972,29 @@
       btn.type = 'button';
       btn.className = 'room-item' + (state.selectedRoom && state.selectedRoom.id === room.id ? ' selected' : '');
       btn.dataset.roomId = room.id;
+      let meta;
+      if (room.mode === 'dicewars') {
+        meta = modeName(room.mode) + ' · люди ' + room.playersCount + ' из ' + room.humanSlots +
+          ' · NPC ' + room.npcCount + ' · всего сторон ' + room.totalPlayers;
+      } else {
+        meta = modeName(room.mode) + ' · Игроков: ' + room.playersCount + ' из 2';
+      }
       btn.innerHTML =
         '<div><div class="room-item-name">' + escapeHTML(room.name) + '</div>' +
-        '<div class="room-item-meta">Игроков: ' + room.playersCount + ' из 2</div></div>' +
+        '<div class="room-item-meta">' + escapeHTML(meta) + '</div></div>' +
         '<span class="badge ' + badge.cls + '">' + badge.text + '</span>';
       btn.addEventListener('click', () => selectRoom(room));
       container.appendChild(btn);
     }
   }
 
-  async function loadRooms(query) {
+  async function loadRooms(query, silent) {
     try {
       const data = await api('/api/rooms?q=' + encodeURIComponent(query || ''));
       renderRooms(data.rooms);
       return data.rooms;
     } catch (err) {
-      toast(err.message);
+      if (!silent) toast(err.message);
       return [];
     }
   }
@@ -429,14 +1005,24 @@
     if (name.length < 2) return toast('Название комнаты должно быть не короче 2 символов');
     if (password.length < 4) return toast('Пароль должен быть не короче 4 символов');
     try {
+      const payload = { name, password, symbol: state.createSymbol, mode: state.createMode };
+      if (state.createMode === 'dicewars') {
+        payload.totalPlayers = state.createDW.total;
+        payload.npcCount = state.createDW.npc;
+        payload.difficulty = state.solo.difficulty;
+      }
       const data = await api('/api/rooms', {
         method: 'POST',
-        body: JSON.stringify({ name, password, symbol: state.createSymbol }),
+        body: JSON.stringify(payload),
       });
       $('create-password').value = '';
       enterRoom(data.room);
       haptic('notification', 'success');
-      toast('Комната создана! Передайте другу название и пароль');
+      if (state.createMode === 'dicewars' && data.room && data.room.status === 'playing') {
+        toast('Партия DiceWars началась!');
+      } else {
+        toast('Комната создана! Передайте другу название и пароль');
+      }
     } catch (err) {
       haptic('notification', 'error');
       toast(err.message);
@@ -514,16 +1100,211 @@
     return { text: 'Ход соперника', cls: '' };
   }
 
-  function renderRoom(room) {
-    $('room-name').textContent = room.name;
-    $('room-players').innerHTML = playerCard(room, 'X') + playerCard(room, 'O');
+  /** Карточка участника DiceWars в комнате (человек, свободное место или NPC). */
+  function dwRoomCard(room, index, stats) {
+    const dw = room.dw;
+    const humanSlots = room.humanSlots || 0;
+    const active = Boolean(dw && dw.status === 'playing' && dw.turn === index);
+    let name;
+    let meta;
+    let tag = '';
+    let dead = false;
+    let waiting = false;
+    if (dw) {
+      const p = dw.players[index];
+      const isYou = room.youPlayer === index;
+      name = isYou ? 'Вы' : p.name;
+      dead = !p.alive;
+      const st = stats ? stats[index] : null;
+      if (!p.alive) meta = 'выбыл из игры';
+      else meta = st ? (st.territories + ' обл. · ' + st.dice + ' куб. · +' + st.income) : '';
+      if (p.isNpc) tag = 'NPC';
+      else if (isYou) tag = 'вы';
+    } else if (index < humanSlots) {
+      const human = room.players.find((pl) => pl.slot === index);
+      if (human) {
+        const isYou = Boolean(human.you);
+        name = isYou ? 'Вы' : human.name;
+        tag = isYou ? 'вы' : (human.connected ? '' : 'не в сети');
+        meta = 'ждём начала партии';
+      } else {
+        name = 'Ожидание игрока…';
+        meta = 'свободное место';
+        waiting = true;
+      }
+    } else {
+      name = 'Бот ' + (index - humanSlots + 1);
+      tag = 'NPC';
+      meta = 'компьютер';
+    }
+    let cls = 'player-card dw-card';
+    if (active) cls += ' active';
+    if (dead) cls += ' dead';
+    if (waiting) cls += ' waiting-card';
+    return '<div class="' + cls + '" data-p="' + index + '">' +
+      '<div class="dw-card-top"><span class="dw-swatch" style="background:' + dwColor(index) + '"></span>' +
+      '<span class="dw-player-name">' + escapeHTML(name) + '</span>' +
+      (tag ? '<span class="player-tag">' + escapeHTML(tag) + '</span>' : '') + '</div>' +
+      '<div class="dw-card-meta">' + escapeHTML(meta) + '</div></div>';
+  }
 
-    const status = roomStatusText(room);
+  function dwRoomStatus(room) {
+    const dw = room.dw;
+    if (room.status === 'waiting') {
+      const have = room.players ? room.players.length : 0;
+      const need = room.humanSlots || 0;
+      return { text: 'Ждём игроков: ' + have + ' из ' + need, cls: '' };
+    }
+    if (!dw) return { text: '', cls: '' };
+    if (room.status === 'finished') {
+      const w = dw.players[dw.winner];
+      let text;
+      let cls;
+      if (room.youPlayer === dw.winner) {
+        text = 'Вы победили! 🎉';
+        cls = 'win';
+      } else {
+        text = 'Победил ' + (w ? w.name : 'соперник');
+        cls = 'lose';
+      }
+      const youVoted = room.rematchVotes.some((id) => room.you && id === room.you.id);
+      const otherVoted = room.rematchVotes.some((id) => !room.you || id !== room.you.id);
+      if (otherVoted && !youVoted) text += ' · предложен реванш';
+      return { text, cls };
+    }
+    const current = dw.players[dw.turn];
+    if (room.youPlayer === dw.turn) return { text: 'Ваш ход', cls: '' };
+    if (current && current.isNpc) return { text: 'Ход компьютера: ' + current.name, cls: '' };
+    const pl = room.players.find((p) => p.slot === dw.turn);
+    if (pl && !pl.connected) {
+      return { text: 'Игрок ' + (current ? current.name : '') + ' отключился, ждём его возвращения…', cls: '' };
+    }
+    return { text: 'Ход: ' + (current ? current.name : 'соперник'), cls: '' };
+  }
+
+  function renderRoomDice(room) {
+    const dw = room.dw;
+    const svg = $('room-dw-map');
+    const endBtn = $('room-dw-end-turn');
+    const note = $('room-dw-note');
+    if (!dw) {
+      svg.innerHTML = '';
+      endBtn.disabled = true;
+      note.textContent = 'Карта появится, когда в комнату войдут все игроки.';
+      return;
+    }
+    if (state.roomDwKey !== room.id) {
+      state.roomDwKey = room.id;
+      state.roomDwSelected = -1;
+      state.roomDwFlashSeq = -1;
+    }
+    const you = room.youPlayer;
+    const yourTurn = room.status === 'playing' && you >= 0 && dw.turn === you;
+    let selected = -1;
+    if (yourTurn && state.roomDwSelected >= 0 && dw.owner[state.roomDwSelected] === you &&
+        dw.dice[state.roomDwSelected] >= 2 && G.getDiceWarsTargets(dw, state.roomDwSelected).length) {
+      selected = state.roomDwSelected;
+    }
+    if (selected < 0) state.roomDwSelected = -1;
+    const targets = selected >= 0 ? G.getDiceWarsTargets(dw, selected) : [];
+    const la = dw.lastAction;
+    const flash = Boolean(la && la.type === 'attack' && la.seq !== state.roomDwFlashSeq);
+    renderDiceMap(svg, dw, {
+      selected,
+      targets,
+      canSelect: yourTurn,
+      human: you,
+      flash,
+      onTerritory: (id) => onRoomDiceTerritory(room, id),
+    });
+    if (la) state.roomDwFlashSeq = la.seq;
+    endBtn.disabled = !yourTurn;
+
+    if (dw.status === 'finished') {
+      note.textContent = 'Партия завершена.';
+    } else if (yourTurn) {
+      if (selected >= 0) {
+        note.textContent = 'Область выделена. Атакуйте соседнюю чужую область с пунктирной рамкой или выберите другую свою область.';
+      } else {
+        note.textContent = dwLastActionText(dw, you) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
+      }
+    } else if (la && la.seq) {
+      note.textContent = dwLastActionText(dw, you);
+    } else {
+      const cur = dw.players[dw.turn];
+      note.textContent = cur ? ((cur.isNpc ? 'Ход компьютера: ' : 'Ход игрока: ') + cur.name) : '';
+    }
+  }
+
+  function onRoomDiceTerritory(room, id) {
+    const dw = room.dw;
+    if (!dw || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
+    const you = room.youPlayer;
+    if (dw.owner[id] === you) {
+      const cur = state.roomDwSelected;
+      if (cur === id) state.roomDwSelected = -1;
+      else if (dw.dice[id] >= 2 && G.getDiceWarsTargets(dw, id).length) state.roomDwSelected = id;
+      else state.roomDwSelected = -1;
+      haptic('impact', 'light');
+      renderRoom(room);
+      return;
+    }
+    const sel = state.roomDwSelected;
+    if (sel < 0 || dw.owner[sel] !== you) return;
+    const targets = G.getDiceWarsTargets(dw, sel);
+    if (targets.indexOf(id) === -1) return;
+    state.roomDwSelected = -1;
+    haptic('impact', 'medium');
+    submitDiceAction({ action: 'attack', from: sel, to: id });
+  }
+
+  function onRoomDiceEndTurn(room) {
+    const dw = room.dw;
+    if (!dw || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
+    state.roomDwSelected = -1;
+    haptic('impact', 'light');
+    submitDiceAction({ action: 'endTurn' });
+  }
+
+  function renderRoom(room) {
+    const isDice = room.mode === 'dicewars';
+    const isSuper = room.mode === 'super';
+    const isRegular = !isDice && !isSuper;
+    $('room-name').textContent = room.name;
+    $('room-mode-label').textContent = isDice ? 'DICEWARS' : (isSuper ? 'СУПЕР 9×9' : 'ОБЫЧНЫЕ');
+    $('room-rules').classList.toggle('hidden', !isSuper);
+    $('room-dw-rules').classList.toggle('hidden', !isDice);
+    $('room-regular-wrap').classList.toggle('hidden', !isRegular);
+    $('room-super-wrap').classList.toggle('hidden', !isSuper);
+    $('room-dw-wrap').classList.toggle('hidden', !isDice);
+    $('room-board-note').classList.toggle('hidden', !isSuper);
+    $('room-dw-note').classList.toggle('hidden', !isDice);
+    $('room-players').classList.toggle('dw-mode', isDice);
+
+    if (isDice) {
+      const stats = room.dw ? G.getDiceWarsStats(room.dw) : null;
+      let cards = '';
+      for (let i = 0; i < (room.totalPlayers || 0); i++) cards += dwRoomCard(room, i, stats);
+      $('room-players').innerHTML = cards;
+    } else {
+      $('room-players').innerHTML = playerCard(room, 'X') + playerCard(room, 'O');
+    }
+
+    const status = isDice ? dwRoomStatus(room) : roomStatusText(room);
     const statusEl = $('room-status');
     statusEl.textContent = status.text;
     statusEl.className = 'status-bar' + (status.cls ? ' ' + status.cls : '');
 
-    if (room.status === 'waiting') {
+    if (isDice) {
+      if (room.status === 'waiting') {
+        const need = Math.max(0, (room.humanSlots || 0) - room.players.length);
+        $('room-hint').textContent = `Сообщите другу название «${room.name}» и пароль. Ждём ещё ${need} ${dwPlural(need, ['игрока', 'игрока', 'игроков'])}.`;
+      } else if (room.status === 'finished') {
+        $('room-hint').textContent = 'Нажмите «Реванш», когда будете готовы сыграть ещё раз. Партия начнётся, когда реванш подтвердят все игроки.';
+      } else {
+        $('room-hint').textContent = 'Выберите свою область с 2+ кубиками, затем соседнюю чужую область для атаки. За ход можно атаковать сколько угодно раз.';
+      }
+    } else if (room.status === 'waiting') {
       $('room-hint').textContent = `Сообщите другу название «${room.name}» и пароль, чтобы он нашёл комнату`;
     } else {
       $('room-hint').textContent = 'Скопируйте название комнаты и отправьте другу вместе с паролем';
@@ -534,29 +1315,71 @@
     const rematchBtn = $('btn-rematch');
     rematchBtn.classList.toggle('hidden', room.status !== 'finished');
     rematchBtn.disabled = Boolean(youVoted);
-    rematchBtn.textContent = youVoted
-      ? 'Реванш предложен · ждём ответа'
-      : (opponentVoted ? 'Принять реванш' : 'Реванш');
+    if (isDice) {
+      const votes = room.rematchVotes.length;
+      const total = room.players.length;
+      rematchBtn.textContent = youVoted
+        ? `Реванш предложен (${votes}/${total}) · ждём остальных`
+        : (opponentVoted ? `Принять реванш (${votes}/${total})` : 'Реванш');
+    } else {
+      rematchBtn.textContent = youVoted
+        ? 'Реванш предложен · ждём ответа'
+        : (opponentVoted ? 'Принять реванш' : 'Реванш');
+    }
+
+    if (isDice) {
+      renderRoomDice(room);
+      updateResumeButton();
+      return;
+    }
 
     const interactive = room.status === 'playing' && Boolean(room.you) && room.turn === room.you.symbol;
-    renderBoard(
-      $('room-board'),
-      $('room-win-line'),
-      room.board,
-      room.winLine,
-      room.lastMove,
-      interactive,
-      (index) => {
-        haptic('impact', 'light');
-        submitMove(index);
-      }
-    );
+    if (isSuper) {
+      const view = G.getSuperView(room.board, room.nextBoard);
+      const allowedBoards = room.status === 'playing' && !view.over ? view.allowedBoards : [];
+      renderSuperBoard($('room-super-board'), room.board, {
+        view,
+        allowedBoards,
+        last: room.lastMove,
+        interactive: interactive && !view.over,
+        globalWinLine: room.winLine,
+        onCell: (index) => {
+          haptic('impact', 'light');
+          submitMove(index);
+        },
+      });
+      $('room-board-note').textContent = superBoardNote(view, room.status === 'waiting');
+    } else {
+      renderBoard(
+        $('room-board'),
+        $('room-win-line'),
+        room.board,
+        room.winLine,
+        room.lastMove,
+        interactive,
+        (index) => {
+          haptic('impact', 'light');
+          submitMove(index);
+        }
+      );
+    }
     updateResumeButton();
   }
 
   function enterRoom(room) {
+    if (!room) return;
+    const version = Number(room.version) || 0;
+    const currentVersion = state.room ? (Number(state.room.version) || 0) : -1;
+    // Устаревший ответ (например, HTTP-опрос, отправленный до WebSocket-обновления)
+    // не должен откатывать доску назад.
+    if (state.room && state.room.id === room.id && version < currentVersion) return;
+    const key = `${room.id}:${version}`;
+    // То же состояние уже отрисовано — не перерисовываем доску зря.
+    if (state.room && state.roomKey === key) return;
+
     const wasWaiting = state.room && state.room.status === 'waiting';
     state.room = room;
+    state.roomKey = key;
     if (wasWaiting && room.status === 'playing') {
       haptic('notification', 'success');
     }
@@ -570,33 +1393,68 @@
   }
 
   async function leaveRoom() {
+    state.syncPaused = true;
     try {
       await api('/api/rooms/leave', { method: 'POST' });
     } catch { /* сервер и так отключит при закрытии */ }
     state.room = null;
+    state.roomKey = '';
+    state.roomDwSelected = -1;
+    state.roomDwKey = '';
+    state.syncPaused = false;
     $('join-box').classList.add('hidden');
     state.selectedRoom = null;
     showScreen('online');
     toast('Вы покинули комнату');
   }
 
+  /*
+   * Ходы и реванш отправляются по HTTP (POST /api/move, /api/rematch).
+   * Сервер авторитетно применяет ход и рассылает room_state по WebSocket,
+   * а второй игрок дополнительно получает состояние опросом /api/roomState.
+   * Так партия работает, даже если хостинг режет WebSocket-соединения.
+   */
   async function submitMove(index) {
-    if (!state.authed || !state.ws || state.ws.readyState !== 1) {
-      toast('Нет соединения с сервером, подождите…');
-      return;
+    try {
+      const data = await api('/api/move', {
+        method: 'POST',
+        body: JSON.stringify({ index }),
+      });
+      if (data.room) enterRoom(data.room);
+    } catch (err) {
+      toast(err.message);
+      haptic('notification', 'error');
+      syncRoomState(true);
     }
-    state.ws.send(JSON.stringify({ type: 'move', index }));
+  }
+
+  /** Ход DiceWars: { action: 'attack', from, to } или { action: 'endTurn' }. */
+  async function submitDiceAction(payload) {
+    try {
+      const data = await api('/api/move', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (data.room) enterRoom(data.room);
+    } catch (err) {
+      toast(err.message);
+      haptic('notification', 'error');
+      state.roomDwSelected = -1;
+      if (state.room) renderRoom(state.room);
+      syncRoomState(true);
+    }
   }
 
   async function submitRematch() {
-    if (state.ws && state.ws.readyState === 1) {
-      state.ws.send(JSON.stringify({ type: 'rematch' }));
-    } else {
-      toast('Нет соединения с сервером');
+    try {
+      const data = await api('/api/rematch', { method: 'POST' });
+      if (data.room) enterRoom(data.room);
+    } catch (err) {
+      toast(err.message);
     }
   }
 
-  /* ---------- Синхронизация через WebSocket ---------- */
+  /* ---------- Синхронизация: WebSocket + резервный HTTP-опрос ---------- */
 
   function authPayload() {
     if (state.mode === 'dev') {
@@ -624,6 +1482,9 @@
         if (msg.room) enterRoom(msg.room);
         else {
           state.room = null;
+          state.roomKey = '';
+          state.roomDwSelected = -1;
+          state.roomDwKey = '';
           $('join-box').classList.add('hidden');
           state.selectedRoom = null;
           if (state.screen === 'room') {
@@ -679,6 +1540,59 @@
     };
   }
 
+  /*
+   * Резервная синхронизация через обычный HTTP. Работает всегда, когда доступен
+   * REST API, и не зависит от того, пропускает ли хостинг WebSocket /ws.
+   */
+  async function syncRoomState(silent) {
+    if (state.syncPaused || state.syncBusy) return;
+    state.syncBusy = true;
+    try {
+      const data = await api('/api/roomState');
+      if (state.syncPaused) return;
+      if (!state.authed) {
+        setConnectionLabel(state.mode === 'dev' ? `Dev-режим · ${state.devId}` : 'Онлайн');
+      }
+      const room = data.room || null;
+      if (room) {
+        enterRoom(room);
+      } else if (state.room) {
+        state.room = null;
+        state.roomKey = '';
+        state.roomDwSelected = -1;
+        state.roomDwKey = '';
+        $('join-box').classList.add('hidden');
+        state.selectedRoom = null;
+        if (state.screen === 'room') {
+          showScreen('online');
+          toast('Комната больше недоступна');
+        } else {
+          updateResumeButton();
+        }
+      }
+    } catch (err) {
+      if (!silent) toast(err.message);
+    } finally {
+      state.syncBusy = false;
+    }
+  }
+
+  function startSync() {
+    if (state.syncTimer) return;
+    state.syncTimer = setInterval(() => {
+      state.syncTick = (state.syncTick + 1) % 5;
+      syncRoomState(true);
+      if (state.syncTick === 0 && !document.hidden && state.screen === 'online' &&
+          state.onlineTab === 'join' && !state.selectedRoom) {
+        loadRooms($('search-query').value, true);
+      }
+    }, 1200);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) syncRoomState(true);
+    });
+    window.addEventListener('online', () => syncRoomState(true));
+  }
+
   /* ---------- Привязка событий и запуск ---------- */
 
   function bindEvents() {
@@ -693,6 +1607,12 @@
       if (state.room) showScreen('room');
     });
 
+    $('solo-mode').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-mode]');
+      if (!btn || btn.dataset.mode === state.solo.mode) return;
+      state.solo.mode = btn.dataset.mode;
+      startSolo();
+    });
     $('solo-difficulty').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-difficulty]');
       if (!btn) return;
@@ -707,6 +1627,15 @@
       $('solo-symbol').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
       startSolo();
     });
+    $('solo-dw-total').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-total]');
+      if (!btn) return;
+      const total = Number(btn.dataset.total);
+      if (total === state.solo.dwTotal) return;
+      state.solo.dwTotal = total;
+      startSolo();
+    });
+    $('solo-dw-end-turn').addEventListener('click', onSoloDiceEndTurn);
     $('btn-solo-new').addEventListener('click', startSolo);
     $('btn-solo-reset-score').addEventListener('click', () => {
       state.solo.scores = { win: 0, draw: 0, loss: 0 };
@@ -717,11 +1646,32 @@
       const btn = e.target.closest('button[data-tab]');
       if (btn) setOnlineTab(btn.dataset.tab);
     });
+    $('create-mode').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-mode]');
+      if (!btn) return;
+      state.createMode = btn.dataset.mode;
+      syncCreateModeUI();
+    });
     $('create-symbol').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-symbol]');
       if (!btn) return;
       state.createSymbol = btn.dataset.symbol;
       $('create-symbol').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+    $('create-dw-total').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-total]');
+      if (!btn) return;
+      state.createDW.total = Number(btn.dataset.total);
+      updateCreateDWUI();
+    });
+    $('create-dw-npc').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-npc]');
+      if (!btn) return;
+      state.createDW.npc = Number(btn.dataset.npc);
+      updateCreateDWUI();
+    });
+    $('room-dw-end-turn').addEventListener('click', () => {
+      if (state.room) onRoomDiceEndTurn(state.room);
     });
     $('btn-create-room').addEventListener('click', createRoom);
     $('btn-join-room').addEventListener('click', joinRoom);
@@ -778,10 +1728,12 @@
     });
     $('btn-leave').addEventListener('click', leaveRoom);
 
+    syncCreateModeUI();
+
     window.addEventListener('resize', () => {
-      if (state.screen === 'solo') {
+      if (state.screen === 'solo' && state.solo.mode === 'regular') {
         drawWinLine($('solo-board'), $('solo-win-line'), state.solo.result && state.solo.result.line);
-      } else if (state.screen === 'room' && state.room) {
+      } else if (state.screen === 'room' && state.room && (state.room.mode === 'regular' || !state.room.mode)) {
         drawWinLine($('room-board'), $('room-win-line'), state.room.winLine);
       }
     });
@@ -825,6 +1777,7 @@
     }
 
     connectWS();
+    startSync();
   }
 
   init();

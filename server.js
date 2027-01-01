@@ -54,7 +54,14 @@ function asyncRoute(fn) {
 }
 
 app.get('/api/health', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json({ ok: true, mode: auth.devMode ? 'dev' : 'telegram', rooms: rooms.roomCount() });
+});
+
+// API-ответы (состояние комнаты, список комнат) не должны кэшироваться прокси/браузером.
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
 });
 
 function requireAuth(req, res, next) {
@@ -97,6 +104,26 @@ app.post('/api/rooms/join', asyncRoute((req, res) => {
 app.post('/api/rooms/leave', (req, res) => {
   rooms.leaveRoom(req.user.id);
   res.json({ ok: true });
+});
+
+/*
+ * HTTP-эндпоинты синхронизации. Основной канал — WebSocket, но если хостинг
+ * режет/теряет WebSocket-соединения, клиент опрашивает состояние комнаты и
+ * отправляет ходы через эти маршруты, поэтому партия всё равно синхронизируется.
+ */
+app.get('/api/roomState', (req, res) => {
+  const room = rooms.getRoomByUser(req.user.id);
+  res.json({ room: room ? rooms.publicState(room, req.user.id) : null });
+});
+
+app.post('/api/move', (req, res) => {
+  const room = rooms.makeMove(req.user.id, req.body || {});
+  res.json({ room });
+});
+
+app.post('/api/rematch', (req, res) => {
+  const room = rooms.requestRematch(req.user.id);
+  res.json({ room });
 });
 
 app.get('/game.js', (req, res) => {
@@ -164,7 +191,13 @@ wss.on('connection', (ws) => {
     try {
       switch (msg.type) {
         case 'move':
-          rooms.makeMove(user.id, msg.index);
+          rooms.makeMove(user.id, msg.action ? msg : { index: msg.index });
+          break;
+        case 'attack':
+          rooms.makeMove(user.id, { action: 'attack', from: msg.from, to: msg.to });
+          break;
+        case 'endTurn':
+          rooms.makeMove(user.id, { action: 'endTurn' });
           break;
         case 'rematch':
           rooms.requestRematch(user.id);

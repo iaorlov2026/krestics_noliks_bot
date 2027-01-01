@@ -46,7 +46,7 @@
             <span class="menu-icon">🤖</span>
             <span class="menu-info">
               <strong>Игра с компьютером</strong>
-              <small>Три уровня сложности, сразу без регистрации</small>
+              <small>Крестики-нолики, супер 9×9 и DiceWars — три уровня сложности</small>
             </span>
             <span class="chevron">›</span>
           </button>
@@ -75,6 +75,22 @@
       <section class="screen hidden" id="screen-solo">
         <h2 class="section-title">Против компьютера</h2>
 
+        <div class="field-label">Режим игры</div>
+        <div class="segmented" id="solo-mode">
+          <button type="button" data-mode="regular" class="active">Обычные</button>
+          <button type="button" data-mode="super">Супер 9×9</button>
+          <button type="button" data-mode="dicewars">DiceWars</button>
+        </div>
+
+        <details class="rules-box hidden" id="solo-rules">
+          <summary>Правила супер-крестиков-ноликов</summary>
+          <p>Поле 9×9 разделено на девять малых полей 3×3. X ходит первым и ставит знак в любую клетку. Ход в клетку малого поля отправляет соперника в малое поле с тем же номером клетки (нумерация 1–9 слева направо, сверху вниз). Выигранное по правилам обычных крестиков-ноликов или полностью заполненное малое поле закрывается; если соперника отправили на закрытое поле, он может играть в любом открытом поле. Партия заканчивается, когда игрок выигрывает три малых поля в ряд на глобальном поле 3×3 или когда не остаётся законных ходов; в последнем случае побеждает тот, кто выиграл больше малых полей, а при равенстве объявляется ничья.</p>
+        </details>
+        <details class="rules-box hidden" id="solo-dw-rules">
+          <summary>Правила DiceWars</summary>
+          <p>Карта разделена на 30 областей; каждая принадлежит одному игроку и содержит от 1 до 8 кубиков. В свой ход выберите свою область с двумя и более кубиками и атакуйте соседнюю чужую область. Обе стороны бросают все кубики своих областей: побеждает тот, у кого сумма больше, при равенстве побеждает защитник. Победитель переносит все кубики, кроме одного, в захваченную область, а проигравший оставляет в атаковавшей области 1 кубик. В конце хода игрок получает столько кубиков, сколько областей в его наибольшей связной группе; они случайно распределяются по его областям (не больше 8 на область). Игрок без областей выбывает, побеждает последний оставшийся игрок.</p>
+        </details>
+
         <div class="field-label">Сложность</div>
         <div class="segmented" id="solo-difficulty">
           <button type="button" data-difficulty="easy">Лёгкий</button>
@@ -82,24 +98,52 @@
           <button type="button" data-difficulty="hard">Непобедимый</button>
         </div>
 
-        <div class="field-label">Ваш знак</div>
-        <div class="segmented" id="solo-symbol">
-          <button type="button" data-symbol="X" class="active">X · первый ход</button>
-          <button type="button" data-symbol="O">O · второй ход</button>
+        <div id="solo-symbol-block">
+          <div class="field-label">Ваш знак</div>
+          <div class="segmented" id="solo-symbol">
+            <button type="button" data-symbol="X" class="active">X · первый ход</button>
+            <button type="button" data-symbol="O">O · второй ход</button>
+          </div>
         </div>
 
-        <div class="scoreboard">
+        <div class="dw-settings hidden" id="solo-dw-settings">
+          <div class="field-label">Всего сторон в партии</div>
+          <div class="segmented segmented-7" id="solo-dw-total">
+            <button type="button" data-total="2">2</button>
+            <button type="button" data-total="3">3</button>
+            <button type="button" data-total="4" class="active">4</button>
+            <button type="button" data-total="5">5</button>
+            <button type="button" data-total="6">6</button>
+            <button type="button" data-total="7">7</button>
+            <button type="button" data-total="8">8</button>
+          </div>
+          <p class="hint dw-settings-hint" id="solo-dw-players-hint">Вы и 3 компьютера</p>
+        </div>
+
+        <div class="scoreboard" id="solo-scoreboard">
           <div class="score-item"><span id="score-win">0</span><small>Вы</small></div>
-          <div class="score-item"><span id="score-draw">0</span><small>Ничьи</small></div>
+          <div class="score-item" id="score-draw-item"><span id="score-draw">0</span><small>Ничьи</small></div>
           <div class="score-item"><span id="score-loss">0</span><small>Компьютер</small></div>
         </div>
 
         <div class="status-bar" id="solo-status">Ваш ход</div>
 
-        <div class="board-wrap">
+        <div class="board-wrap" id="solo-regular-wrap">
           <div class="board" id="solo-board" role="grid" aria-label="Игровое поле"></div>
           <svg class="win-line hidden" id="solo-win-line" aria-hidden="true"><line></line></svg>
         </div>
+        <div class="super-wrap hidden" id="solo-super-wrap">
+          <div class="super-board-grid" id="solo-super-board" role="grid" aria-label="Игровое поле супер-крестиков-ноликов"></div>
+        </div>
+        <div class="dw-wrap hidden" id="solo-dw-wrap">
+          <div class="dw-legend" id="solo-dw-legend" aria-label="Игроки"></div>
+          <div class="dw-map-frame">
+            <svg class="dw-map" id="solo-dw-map" viewBox="0 0 340 350" role="img" aria-label="Карта DiceWars"></svg>
+          </div>
+          <button class="dw-end-turn" id="solo-dw-end-turn" type="button">Завершить ход</button>
+        </div>
+        <div class="board-note hidden" id="solo-board-note"></div>
+        <div class="board-note hidden" id="solo-dw-note"></div>
 
         <button class="primary" id="btn-solo-new" type="button">Новая партия</button>
         <button class="ghost" id="btn-solo-reset-score" type="button">Сбросить счёт</button>
@@ -116,6 +160,38 @@
         </div>
 
         <div class="panel" id="panel-create">
+          <div class="field-label">Режим игры</div>
+          <div class="segmented" id="create-mode">
+            <button type="button" data-mode="regular" class="active">Обычные</button>
+            <button type="button" data-mode="super">Супер 9×9</button>
+            <button type="button" data-mode="dicewars">DiceWars</button>
+          </div>
+
+          <details class="rules-box hidden" id="create-rules">
+            <summary>Правила супер-крестиков-ноликов</summary>
+            <p>Поле 9×9 разделено на девять малых полей 3×3. X ходит первым и ставит знак в любую клетку. Ход в клетку малого поля отправляет соперника в малое поле с тем же номером клетки (нумерация 1–9 слева направо, сверху вниз). Выигранное по правилам обычных крестиков-ноликов или полностью заполненное малое поле закрывается; если соперника отправили на закрытое поле, он может играть в любом открытом поле. Партия заканчивается, когда игрок выигрывает три малых поля в ряд на глобальном поле 3×3 или когда не остаётся законных ходов; в последнем случае побеждает тот, кто выиграл больше малых полей, а при равенстве объявляется ничья.</p>
+          </details>
+          <details class="rules-box hidden" id="create-dw-rules">
+            <summary>Правила DiceWars</summary>
+            <p>Карта разделена на 30 областей; каждая принадлежит одному игроку и содержит от 1 до 8 кубиков. В свой ход выберите свою область с двумя и более кубиками и атакуйте соседнюю чужую область. Обе стороны бросают все кубики своих областей: побеждает тот, у кого сумма больше, при равенстве побеждает защитник. Победитель переносит все кубики, кроме одного, в захваченную область, а проигравший оставляет в атаковавшей области 1 кубик. В конце хода игрок получает столько кубиков, сколько областей в его наибольшей связной группе; они случайно распределяются по его областям (не больше 8 на область). Игрок без областей выбывает, побеждает последний оставшийся игрок.</p>
+          </details>
+
+          <div class="dw-settings hidden" id="create-dw-settings">
+            <div class="field-label">Всего сторон в партии</div>
+            <div class="segmented segmented-7" id="create-dw-total">
+              <button type="button" data-total="2">2</button>
+              <button type="button" data-total="3">3</button>
+              <button type="button" data-total="4" class="active">4</button>
+              <button type="button" data-total="5">5</button>
+              <button type="button" data-total="6">6</button>
+              <button type="button" data-total="7">7</button>
+              <button type="button" data-total="8">8</button>
+            </div>
+            <div class="field-label">Из них NPC (компьютер)</div>
+            <div class="segmented segmented-7" id="create-dw-npc"></div>
+            <p class="hint dw-settings-hint" id="create-dw-summary"></p>
+          </div>
+
           <label class="field-label" for="create-name">Название комнаты</label>
           <input id="create-name" type="text" maxlength="32" placeholder="Например: матч с Сашей" autocomplete="off">
           <p class="hint">Друг найдёт комнату именно по этому названию</p>
@@ -126,10 +202,12 @@
             <button type="button" class="eye" data-toggle="#create-password" aria-label="Показать пароль">👁</button>
           </div>
 
-          <div class="field-label">Ваш знак</div>
-          <div class="segmented" id="create-symbol">
-            <button type="button" data-symbol="X" class="active">X · первый ход</button>
-            <button type="button" data-symbol="O">O · второй ход</button>
+          <div id="create-symbol-block">
+            <div class="field-label">Ваш знак</div>
+            <div class="segmented" id="create-symbol">
+              <button type="button" data-symbol="X" class="active">X · первый ход</button>
+              <button type="button" data-symbol="O">O · второй ход</button>
+            </div>
           </div>
 
           <button class="primary" id="btn-create-room" type="button">Создать комнату</button>
@@ -151,7 +229,7 @@
 
           <div class="join-box hidden" id="join-box">
             <div class="selected-room">
-              <span>Выбрана комната</span>
+              <span>Выбрана комната · <span id="selected-room-mode">Обычные</span></span>
               <strong id="selected-room-name"></strong>
             </div>
             <label class="field-label" for="join-password">Пароль комнаты</label>
@@ -170,19 +248,40 @@
       <section class="screen hidden" id="screen-room">
         <div class="room-header">
           <div>
-            <div class="room-label">КОМНАТА</div>
+            <div class="room-label">КОМНАТА · <span id="room-mode-label">ОБЫЧНЫЕ</span></div>
             <h2 id="room-name">—</h2>
           </div>
           <button type="button" class="icon-btn" id="btn-copy-name" title="Скопировать название" aria-label="Скопировать название">📋</button>
         </div>
 
         <div class="players-row" id="room-players"></div>
+
+        <details class="rules-box hidden" id="room-rules">
+          <summary>Правила супер-крестиков-ноликов</summary>
+          <p>Поле 9×9 разделено на девять малых полей 3×3. X ходит первым и ставит знак в любую клетку. Ход в клетку малого поля отправляет соперника в малое поле с тем же номером клетки (нумерация 1–9 слева направо, сверху вниз). Выигранное по правилам обычных крестиков-ноликов или полностью заполненное малое поле закрывается; если соперника отправили на закрытое поле, он может играть в любом открытом поле. Партия заканчивается, когда игрок выигрывает три малых поля в ряд на глобальном поле 3×3 или когда не остаётся законных ходов; в последнем случае побеждает тот, кто выиграл больше малых полей, а при равенстве объявляется ничья.</p>
+        </details>
+        <details class="rules-box hidden" id="room-dw-rules">
+          <summary>Правила DiceWars</summary>
+          <p>Карта разделена на 30 областей; каждая принадлежит одному игроку и содержит от 1 до 8 кубиков. В свой ход выберите свою область с двумя и более кубиками и атакуйте соседнюю чужую область. Обе стороны бросают все кубики своих областей: побеждает тот, у кого сумма больше, при равенстве побеждает защитник. Победитель переносит все кубики, кроме одного, в захваченную область, а проигравший оставляет в атаковавшей области 1 кубик. В конце хода игрок получает столько кубиков, сколько областей в его наибольшей связной группе; они случайно распределяются по его областям (не больше 8 на область). Игрок без областей выбывает, побеждает последний оставшийся игрок.</p>
+        </details>
+
         <div class="status-bar" id="room-status"></div>
 
-        <div class="board-wrap">
+        <div class="board-wrap" id="room-regular-wrap">
           <div class="board" id="room-board" role="grid" aria-label="Игровое поле"></div>
           <svg class="win-line hidden" id="room-win-line" aria-hidden="true"><line></line></svg>
         </div>
+        <div class="super-wrap hidden" id="room-super-wrap">
+          <div class="super-board-grid" id="room-super-board" role="grid" aria-label="Игровое поле супер-крестиков-ноликов"></div>
+        </div>
+        <div class="dw-wrap hidden" id="room-dw-wrap">
+          <div class="dw-map-frame">
+            <svg class="dw-map" id="room-dw-map" viewBox="0 0 340 350" role="img" aria-label="Карта DiceWars"></svg>
+          </div>
+          <button class="dw-end-turn" id="room-dw-end-turn" type="button">Завершить ход</button>
+        </div>
+        <div class="board-note hidden" id="room-board-note"></div>
+        <div class="board-note hidden" id="room-dw-note"></div>
 
         <div class="room-actions">
           <button class="primary hidden" id="btn-rematch" type="button">Реванш</button>
