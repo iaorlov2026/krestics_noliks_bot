@@ -14,8 +14,9 @@ const MIN_NAME_LENGTH = 2;
 const MIN_PASSWORD_LENGTH = 4;
 const MAX_PASSWORD_LENGTH = 64;
 // Задержки ходов NPC в DiceWars (можно ускорить в тестах через окружение).
-const DW_NPC_STEP_DELAY_MS = Math.max(10, Number(process.env.DICE_NPC_DELAY_MS) || 650);
-const DW_NPC_FIRST_DELAY_MS = DW_NPC_STEP_DELAY_MS + (Number(process.env.DICE_NPC_DELAY_MS) ? 0 : 350);
+// Темп ходов NPC: с запасом на анимацию броска и звук у клиента.
+const DW_NPC_STEP_DELAY_MS = Math.max(10, Number(process.env.DICE_NPC_DELAY_MS) || 1200);
+const DW_NPC_FIRST_DELAY_MS = DW_NPC_STEP_DELAY_MS + (Number(process.env.DICE_NPC_DELAY_MS) ? 0 : 400);
 
 function httpError(status, message, code) {
   const err = new Error(message);

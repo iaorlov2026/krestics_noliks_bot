@@ -588,6 +588,7 @@ input:focus { border-color: var(--link); }
 }
 
 .dw-map-frame {
+  position: relative;
   padding: 6px;
   border-radius: 16px;
   border: 1px solid var(--border);
@@ -628,9 +629,116 @@ input:focus { border-color: var(--link); }
 }
 @keyframes dw-dash { to { stroke-dashoffset: -9.5; } }
 
+/* Объёмные кубики: передняя грань (rect), верхняя и боковая (polygon), точки. */
 .dw-dice { pointer-events: none; }
-.dw-dice rect { fill: #ffffff; stroke: #26222f; stroke-width: 1; }
-.dw-dice circle { fill: #26222f; }
+.dw-die-front { fill: #fffaf0; stroke: #2a2533; stroke-width: .85; stroke-linejoin: round; }
+.dw-die-top { fill: #ffffff; stroke: #2a2533; stroke-width: .85; stroke-linejoin: round; }
+.dw-die-side { fill: #cfc6b4; stroke: #2a2533; stroke-width: .85; stroke-linejoin: round; }
+.dw-dice circle, .dw-anim circle { fill: #2a2533; }
+.dw-pile-shadow { fill: rgba(0, 0, 0, .3); }
+.dw-roll-shadow { fill: rgba(0, 0, 0, .32); }
+
+/* Слой анимации поверх карты (координаты совпадают с viewBox карты). */
+.dw-anim {
+  position: absolute;
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .18s ease;
+  overflow: hidden;
+}
+.dw-anim.on { opacity: 1; }
+.dw-anim text { font-family: inherit; }
+
+/* Затемнение карты на время анимации, чтобы кубики броска и итог читались поверх. */
+.dw-veil { fill: rgba(12, 10, 24, .5); animation: dw-veil-in .16s ease-out both; }
+@keyframes dw-veil-in { from { opacity: 0; } to { opacity: 1; } }
+
+.dw-anim-outline {
+  fill: none;
+  stroke-width: 3.4;
+  stroke-linejoin: round;
+  animation: dw-outline-pulse .48s ease-in-out infinite alternate;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .8));
+}
+.dw-anim-outline.atk { stroke: #ffe066; }
+.dw-anim-outline.def { stroke: #ff7b6b; }
+@keyframes dw-outline-pulse {
+  from { stroke-opacity: .5; }
+  to { stroke-opacity: 1; }
+}
+
+.dw-arrow {
+  fill: none;
+  stroke: #ffe066;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: dw-draw .42s ease-out forwards;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .75));
+}
+.dw-arrow-head {
+  fill: #ffe066;
+  opacity: 0;
+  animation: dw-fade-in .14s ease-out .32s forwards;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .75));
+}
+@keyframes dw-draw { to { stroke-dashoffset: 0; } }
+@keyframes dw-fade-in { to { opacity: 1; } }
+
+.dw-roll-group:not(.locked) {
+  animation: dw-shake .13s linear infinite alternate;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.dw-roll-group.locked.win { animation: dw-win-pop .34s ease-out; transform-box: fill-box; transform-origin: center; }
+.dw-roll-group.locked.win .dw-die-front { fill: #ffe9a0; stroke: #8a6400; }
+.dw-roll-group.locked.win .dw-die-top { fill: #fff6d0; stroke: #8a6400; }
+.dw-roll-group.locked.win .dw-die-side { fill: #d9b24a; stroke: #8a6400; }
+.dw-roll-group.locked.lose { opacity: .5; }
+@keyframes dw-shake {
+  from { transform: rotate(-5deg) translateY(0); }
+  to { transform: rotate(5deg) translateY(-1.5px); }
+}
+@keyframes dw-win-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+.dw-roll-total { opacity: 0; transition: opacity .16s ease; }
+.dw-roll-total.show { opacity: 1; }
+.dw-roll-total rect { fill: rgba(18, 16, 28, .94); stroke: #ffe066; stroke-width: 1; }
+.dw-roll-total text { fill: #ffffff; font-size: 10.5px; font-weight: 800; }
+
+.dw-anim-banner rect { fill: rgba(20, 18, 30, .9); stroke: rgba(255, 255, 255, .2); stroke-width: 1; }
+.dw-anim-banner.win rect { fill: rgba(22, 82, 50, .95); stroke: #6fe39a; }
+.dw-anim-banner.lose rect { fill: rgba(92, 30, 36, .95); stroke: #ff9a9a; }
+.dw-banner-title { fill: #ffffff; font-size: 12.5px; font-weight: 700; }
+.dw-banner-sub { fill: #ffe9a8; font-size: 10.5px; font-weight: 600; }
+.dw-anim-banner.win .dw-banner-sub { fill: #b9ffd2; }
+.dw-anim-banner.lose .dw-banner-sub { fill: #ffc4c4; }
+
+/* Начисление кубиков в конце хода */
+.dw-gain { opacity: 0; animation: dw-gain-pop .68s ease-out forwards; }
+.dw-gain-badge { fill: #ffd84d; stroke: #6b4e00; stroke-width: 1; }
+.dw-gain-text { fill: #2a1c00; font-size: 10.5px; font-weight: 800; }
+.dw-gain-ring { fill: none; stroke: #ffd84d; stroke-width: 2.6; opacity: 0; animation: dw-gain-ring .62s ease-out forwards; }
+@keyframes dw-gain-pop {
+  0% { opacity: 0; }
+  16% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes dw-gain-ring {
+  0% { opacity: .95; }
+  100% { opacity: 0; }
+}
+
+.icon-btn.off { opacity: .55; }
 
 .dw-territory.last-captured .dw-poly { animation: dw-flash .55s ease-out; }
 .dw-territory.last-repelled .dw-poly { animation: dw-flash .45s ease-out; }

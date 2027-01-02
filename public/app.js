@@ -31,6 +31,8 @@
     roomDwSelected: -1,
     roomDwKey: '',
     roomDwFlashSeq: -1,
+    roomDwShown: null,
+    roomDwAnim: null,
     solo: {
       mode: 'regular',
       board: G.createBoard(),
@@ -44,6 +46,8 @@
       scores: { win: 0, draw: 0, loss: 0 },
       dwTotal: 4,
       dw: null,
+      dwShown: null,
+      dwAnim: null,
       dwSelected: -1,
       dwFlashSeq: -1,
     },
@@ -339,37 +343,114 @@
     return colors[((playerIndex % colors.length) + colors.length) % colors.length] || '#888888';
   }
 
-  /** Разметка кубиков внутри области: сетка из N кубиков с точками. */
-  function dwDiceMarkup(count, cx, cy, territoryId) {
+  /** Точки на грани кубика с центром (cx, cy) и стороной d. */
+  function dwPipsMarkup(cx, cy, d, face) {
+    let out = '';
+    const pips = DW_PIP_MAP[face] || DW_PIP_MAP[1];
+    for (const pip of pips) {
+      out += '<circle cx="' + (cx + pip[0] * d * 0.27).toFixed(2) +
+        '" cy="' + (cy + pip[1] * d * 0.27).toFixed(2) +
+        '" r="' + (d * 0.105).toFixed(2) + '"></circle>';
+    }
+    return out;
+  }
+
+  /**
+   * Объёмный кубик: передняя грань с точками (rect), верхняя и боковая грани
+   * (polygon). (x, y) — левый верхний угол передней грани, d — её сторона.
+   */
+  function dwDieMarkup(x, y, d, face, cls, attrs) {
+    const e = +(d * 0.3).toFixed(2);
+    const r = +(d * 0.17).toFixed(2);
+    const fx = +x.toFixed(2);
+    const fy = +y.toFixed(2);
+    let out = '<g class="dw-die' + (cls ? ' ' + cls : '') + '"' + (attrs || '') + '>';
+    out += '<polygon class="dw-die-side" points="' +
+      (fx + d).toFixed(2) + ',' + fy.toFixed(2) + ' ' +
+      (fx + d + e).toFixed(2) + ',' + (fy - e).toFixed(2) + ' ' +
+      (fx + d + e).toFixed(2) + ',' + (fy + d - e).toFixed(2) + ' ' +
+      (fx + d).toFixed(2) + ',' + (fy + d).toFixed(2) + '"></polygon>';
+    out += '<polygon class="dw-die-top" points="' +
+      fx.toFixed(2) + ',' + fy.toFixed(2) + ' ' +
+      (fx + e).toFixed(2) + ',' + (fy - e).toFixed(2) + ' ' +
+      (fx + d + e).toFixed(2) + ',' + (fy - e).toFixed(2) + ' ' +
+      (fx + d).toFixed(2) + ',' + fy.toFixed(2) + '"></polygon>';
+    out += '<rect class="dw-die-front" x="' + fx.toFixed(2) + '" y="' + fy.toFixed(2) +
+      '" width="' + d + '" height="' + d + '" rx="' + r + '"></rect>';
+    out += '<g class="dw-pips">' + dwPipsMarkup(fx + d / 2, fy + d / 2, d, face) + '</g>';
+    out += '</g>';
+    return out;
+  }
+
+  /**
+   * Разметка стопки кубиков в области: объёмные кубики стоят башенками
+   * (до 4 в столбике, при 5+ кубиках — две башенки рядом). Низ башенки
+   * привязан к центру области (cx, cy). faces — необязательные грани.
+   */
+  function dwDiceMarkup(count, cx, cy, territoryId, faces) {
     const n = Math.max(1, Math.min(8, count));
-    const cols = n <= 3 ? n : (n === 4 ? 2 : 3);
-    const die = n === 1 ? 14 : (n === 2 ? 10.5 : 9.2);
-    const gap = 1.3;
-    const rows = Math.ceil(n / cols);
-    const gridH = rows * die + (rows - 1) * gap;
-    const top = cy - gridH / 2;
-    const parts = ['<g class="dw-dice">'];
-    let idx = 0;
-    for (let r = 0; r < rows; r++) {
-      const inRow = r === rows - 1 ? n - r * cols : cols;
-      const rowW = inRow * die + (inRow - 1) * gap;
-      const startX = cx - rowW / 2;
-      for (let c = 0; c < inRow; c++) {
-        const x = startX + c * (die + gap);
-        const y = top + r * (die + gap);
-        const face = 1 + ((territoryId * 5 + idx * 3 + 2) % 6);
-        parts.push('<rect x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + die + '" height="' + die +
-          '" rx="' + (die * 0.2).toFixed(2) + '"></rect>');
-        for (const pip of DW_PIP_MAP[face]) {
-          parts.push('<circle cx="' + (x + die / 2 + pip[0] * die * 0.27).toFixed(2) +
-            '" cy="' + (y + die / 2 + pip[1] * die * 0.27).toFixed(2) +
-            '" r="' + (die * 0.115).toFixed(2) + '"></circle>');
-        }
-        idx++;
+    const d = n <= 2 ? 11.5 : (n <= 4 ? 10 : 9);
+    const depth = +(d * 0.3).toFixed(2);
+    const pitch = +(d * 0.52).toFixed(2);
+    const cols = n <= 4 ? 1 : 2;
+    const perCol = Math.ceil(n / cols);
+    const gapX = 1.6;
+    const bodyW = cols * d + (cols - 1) * gapX;
+    const width = bodyW + depth;
+    const height = (perCol - 1) * pitch + d + depth;
+    const startX = cx - width / 2;
+    const bottomFrontY = cy + height / 2 - depth;
+    const parts = ['<g class="dw-dice" data-count="' + n + '">'];
+    parts.push('<ellipse class="dw-pile-shadow" cx="' + cx.toFixed(2) + '" cy="' + (bottomFrontY + depth + 1.4).toFixed(2) +
+      '" rx="' + (width * 0.56).toFixed(2) + '" ry="2.3"></ellipse>');
+    for (let layer = 0; layer < perCol; layer++) {
+      for (let col = 0; col < cols; col++) {
+        const idx = layer * cols + col;
+        if (idx >= n) continue;
+        const x = startX + col * (d + gapX);
+        const y = bottomFrontY - d - layer * pitch;
+        const face = faces && faces[idx] ? faces[idx] : 1 + ((territoryId * 5 + idx * 3 + 2) % 6);
+        parts.push(dwDieMarkup(x, y, d, face));
       }
     }
     parts.push('</g>');
     return parts.join('');
+  }
+
+  /** Раскладка кубиков для анимации броска: сетка до 4 в ряд. */
+  function dwRollLayout(i, n, cx, cy) {
+    const d = 12.5;
+    const gapX = 3;
+    const gapY = 3;
+    const depth = +(d * 0.3).toFixed(2);
+    const perRow = Math.min(n, 4);
+    const rows = Math.ceil(n / perRow);
+    const row = Math.floor(i / perRow);
+    const inRowCount = Math.min(perRow, n - row * perRow);
+    const rowW = inRowCount * (d + gapX) - gapX + depth;
+    const totalH = rows * (d + gapY) - gapY + depth;
+    const col = i % perRow;
+    const x = cx - rowW / 2 + col * (d + gapX);
+    const y = cy - totalH / 2 + row * (d + gapY);
+    return { x, y, d };
+  }
+
+  /** Группа кубиков для броска (грани можно менять через dwSetRollFaces). */
+  function dwRollGroupMarkup(faces, cx, cy, cls, label) {
+    const n = Math.max(1, faces.length);
+    let out = '<g class="dw-roll-group ' + cls + '" data-n="' + n + '" data-cx="' + cx.toFixed(2) + '" data-cy="' + cy.toFixed(2) + '">';
+    out += '<ellipse class="dw-roll-shadow" cx="' + cx.toFixed(2) + '" cy="' + (cy + 12).toFixed(2) +
+      '" rx="' + (Math.min(n, 4) * 7.6).toFixed(2) + '" ry="3.4"></ellipse>';
+    for (let i = 0; i < n; i++) {
+      const pos = dwRollLayout(i, n, cx, cy);
+      out += dwDieMarkup(pos.x, pos.y, pos.d, faces[i] || 1, 'dw-roll-die', ' data-i="' + i + '"');
+    }
+    out += '<g class="dw-roll-total"><rect x="' + (cx - 15).toFixed(2) + '" y="' + (cy + 19).toFixed(2) +
+      '" width="30" height="14" rx="7"></rect><text x="' + cx.toFixed(2) + '" y="' + (cy + 29.6).toFixed(2) +
+      '" text-anchor="middle">0</text></g>';
+    out += '</g>';
+    void label;
+    return out;
   }
 
   /**
@@ -406,7 +487,8 @@
     svg.querySelectorAll('.dw-territory').forEach((el) => {
       const tid = Number(el.dataset.t);
       const owner = dw.owner[tid];
-      if (canSelect && owner === human && dw.dice[tid] >= 2) el.classList.add('can-select');
+      // Выбирать можно только область, у которой есть сосед-противник (иначе атаковать некого).
+      if (canSelect && owner === human && dw.dice[tid] >= 2 && G.getDiceWarsTargets(dw, tid).length > 0) el.classList.add('can-select');
       if (tid === selected) el.classList.add('selected');
       if (targets.indexOf(tid) !== -1) el.classList.add('target');
       if (opts.flash && la && la.type === 'attack') {
@@ -466,6 +548,459 @@
     return '';
   }
 
+  /* ---------- DiceWars: звук (WebAudio, без внешних файлов) ---------- */
+
+  const dwSound = (function () {
+    let ctx = null;
+    let enabled = true;
+    try { enabled = localStorage.getItem('ttt-sound') !== 'off'; } catch { enabled = true; }
+
+    function getCtx() {
+      if (!enabled) return null;
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        try { ctx = new AC(); } catch { return null; }
+      }
+      if (ctx.state === 'suspended') {
+        try { ctx.resume(); } catch { /* игнорируем */ }
+      }
+      return ctx;
+    }
+
+    function tone(c, freq, start, dur, type, vol, slideTo) {
+      try {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = type || 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(vol, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(c.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.03);
+      } catch { /* игнорируем */ }
+    }
+
+    function noise(c, start, dur, vol, freq) {
+      try {
+        const len = Math.max(1, Math.floor(c.sampleRate * dur));
+        const buf = c.createBuffer(1, len, c.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        const src = c.createBufferSource();
+        src.buffer = buf;
+        const filter = c.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = freq || 1800;
+        filter.Q.value = 0.9;
+        const gain = c.createGain();
+        gain.gain.setValueAtTime(vol, start);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(c.destination);
+        src.start(start);
+      } catch { /* игнорируем */ }
+    }
+
+    function play(name, delay) {
+      const c = getCtx();
+      if (!c) return;
+      const t = c.currentTime + (delay || 0);
+      switch (name) {
+        case 'click':
+          noise(c, t, 0.035, 0.05, 2400);
+          break;
+        case 'select':
+          tone(c, 620, t, 0.07, 'triangle', 0.06, 780);
+          break;
+        case 'tick':
+          noise(c, t, 0.03, 0.045, 1500 + Math.random() * 1400);
+          break;
+        case 'roll':
+          for (let i = 0; i < 7; i++) {
+            noise(c, t + i * 0.07, 0.035, 0.07, 1200 + Math.random() * 1500);
+            if (i % 2 === 0) tone(c, 190 + Math.random() * 60, t + i * 0.07, 0.05, 'triangle', 0.035);
+          }
+          break;
+        case 'lock':
+          noise(c, t, 0.05, 0.11, 900);
+          tone(c, 150, t, 0.12, 'triangle', 0.14, 90);
+          break;
+        case 'capture':
+          [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(c, f, t + i * 0.075, 0.16, 'triangle', 0.12));
+          break;
+        case 'repelled':
+          tone(c, 330, t, 0.16, 'sawtooth', 0.055, 220);
+          tone(c, 220, t + 0.11, 0.2, 'sawtooth', 0.055, 140);
+          break;
+        case 'place':
+          for (let i = 0; i < 4; i++) tone(c, 660 + i * 110, t + i * 0.055, 0.07, 'sine', 0.075, 880 + i * 110);
+          break;
+        case 'turn':
+          tone(c, 587.33, t, 0.12, 'sine', 0.07);
+          tone(c, 880, t + 0.09, 0.16, 'sine', 0.06);
+          break;
+        case 'victory':
+          [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+            tone(c, f, t + i * 0.1, 0.24, 'triangle', 0.12);
+            tone(c, f / 2, t + i * 0.1, 0.24, 'sine', 0.06);
+          });
+          break;
+        case 'defeat':
+          [392, 329.63, 261.63, 196].forEach((f, i) => tone(c, f, t + i * 0.13, 0.28, 'sine', 0.09));
+          break;
+        default:
+          break;
+      }
+    }
+
+    function setEnabled(value) {
+      enabled = Boolean(value);
+      try { localStorage.setItem('ttt-sound', enabled ? 'on' : 'off'); } catch { /* игнорируем */ }
+      if (enabled) {
+        getCtx();
+        play('select');
+      }
+    }
+
+    return {
+      play,
+      setEnabled,
+      isEnabled: () => enabled,
+      unlock: () => { getCtx(); },
+      toggle: () => { setEnabled(!enabled); return enabled; },
+    };
+  })();
+
+  function dwSyncSoundButton() {
+    const btn = $('btn-sound');
+    if (!btn) return;
+    const on = dwSound.isEnabled();
+    btn.textContent = on ? '🔊' : '🔇';
+    btn.title = on ? 'Выключить звук' : 'Включить звук';
+    btn.setAttribute('aria-label', on ? 'Выключить звук' : 'Включить звук');
+    btn.classList.toggle('off', !on);
+  }
+
+  /* ---------- DiceWars: анимация бросков и начисления кубиков ---------- */
+
+  const DW_TIMING = {
+    tick: 65,
+    roll: 420,
+    reveal: 480,
+    fade: 140,
+    place: 760,
+    aiGap: 160,
+    aiStart: 850,
+  };
+
+  function dwShortName(name) {
+    const s = String(name == null ? '' : name);
+    return s.length > 14 ? s.slice(0, 13) + '…' : s;
+  }
+
+  /** Грани кубиков из lastAction; для старых состояний без граней — синтез по сумме. */
+  function dwFacesFor(faces, count, roll) {
+    const n = Math.max(1, count | 0);
+    if (Array.isArray(faces) && faces.length === n && faces.every((f) => f >= 1 && f <= 6)) return faces.slice();
+    const out = new Array(n).fill(1);
+    let left = Math.max(0, (roll | 0) - n);
+    for (let i = 0; i < n && left > 0; i++) {
+      const add = Math.min(5, left);
+      out[i] += add;
+      left -= add;
+    }
+    return out;
+  }
+
+  /**
+   * Точки для групп кубиков атаки и защиты: центры областей, прижатые к
+   * безопасной зоне (не под баннером и не за краем карты) и разведённые
+   * вдоль линии атаки, чтобы стрелка оставалась видимой.
+   */
+  function dwAnimAnchors(from, to) {
+    const clampX = (x) => Math.max(34, Math.min(306, x));
+    const clampY = (y) => Math.max(82, Math.min(294, y));
+    const origDx = to.cx - from.cx;
+    const origDy = to.cy - from.cy;
+    const origLen = Math.sqrt(origDx * origDx + origDy * origDy) || 1;
+    const ux = origDx / origLen;
+    const uy = origDy / origLen;
+    const gap = origLen < 46 ? 13 : Math.min(22, origLen * 0.26);
+    const ax = clampX(clampX(from.cx) - ux * gap);
+    const ay = clampY(clampY(from.cy) - uy * gap);
+    const dx = clampX(clampX(to.cx) + ux * gap);
+    const dy = clampY(clampY(to.cy) + uy * gap);
+    return { ax, ay, dx, dy };
+  }
+
+  function dwArrowMarkup(x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const startPad = Math.min(15, len * 0.2);
+    const endPad = Math.min(21, len * 0.28);
+    const sx = x1 + ux * startPad;
+    const sy = y1 + uy * startPad;
+    const ex = x2 - ux * endPad;
+    const ey = y2 - uy * endPad;
+    const bend = Math.min(14, len * 0.18);
+    const mx = (sx + ex) / 2 - uy * bend;
+    const my = (sy + ey) / 2 + ux * bend;
+    const tx = ex - mx;
+    const ty = ey - my;
+    const tl = Math.sqrt(tx * tx + ty * ty) || 1;
+    const nx = tx / tl;
+    const ny = ty / tl;
+    const head = 9;
+    const half = 5.2;
+    const p1 = (ex + nx * 2).toFixed(2) + ',' + (ey + ny * 2).toFixed(2);
+    const p2 = (ex - nx * head - ny * half).toFixed(2) + ',' + (ey - ny * head + nx * half).toFixed(2);
+    const p3 = (ex - nx * head + ny * half).toFixed(2) + ',' + (ey - ny * head - nx * half).toFixed(2);
+    return '<path class="dw-arrow" d="M' + sx.toFixed(2) + ' ' + sy.toFixed(2) + ' Q' + mx.toFixed(2) + ' ' + my.toFixed(2) +
+      ' ' + ex.toFixed(2) + ' ' + ey.toFixed(2) + '"></path>' +
+      '<polygon class="dw-arrow-head" points="' + p1 + ' ' + p2 + ' ' + p3 + '"></polygon>';
+  }
+
+  function dwRandomizeRollGroup(group) {
+    if (!group) return;
+    const n = Number(group.dataset.n) || 1;
+    const cx = Number(group.dataset.cx);
+    const cy = Number(group.dataset.cy);
+    group.querySelectorAll('.dw-roll-die').forEach((el) => {
+      const idx = Number(el.dataset.i);
+      const pos = dwRollLayout(idx, n, cx, cy);
+      const pips = el.querySelector('.dw-pips');
+      if (pips) pips.innerHTML = dwPipsMarkup(pos.x + pos.d / 2, pos.y + pos.d / 2, pos.d, 1 + Math.floor(Math.random() * 6));
+    });
+  }
+
+  function dwLockRollGroup(group, faces, total, resultCls) {
+    if (!group) return;
+    const n = faces.length;
+    const cx = Number(group.dataset.cx);
+    const cy = Number(group.dataset.cy);
+    group.querySelectorAll('.dw-roll-die').forEach((el) => {
+      const idx = Number(el.dataset.i);
+      const pos = dwRollLayout(idx, n, cx, cy);
+      const pips = el.querySelector('.dw-pips');
+      if (pips) pips.innerHTML = dwPipsMarkup(pos.x + pos.d / 2, pos.y + pos.d / 2, pos.d, faces[idx] || 1);
+    });
+    group.classList.add('locked');
+    if (resultCls) group.classList.add(resultCls);
+    const totalEl = group.querySelector('.dw-roll-total');
+    if (totalEl) {
+      totalEl.classList.add('show');
+      const txt = totalEl.querySelector('text');
+      if (txt) txt.textContent = '= ' + total;
+    }
+  }
+
+  function dwPluralCubes(n) {
+    return dwPlural(n, ['кубик', 'кубика', 'кубиков']);
+  }
+
+  /**
+   * Анимация ещё «держивает» ход: у атаки — до показа результата, у конца
+   * хода — до скрытия оверлея с начислением (новое состояние применяется сразу).
+   */
+  function dwAnimPending(anim) {
+    return Boolean(anim) && (anim.kind !== 'attack' || !anim.revealed);
+  }
+
+  function dwClearAnimOverlay(overlay) {
+    if (!overlay) return;
+    overlay.classList.remove('on');
+    overlay.innerHTML = '';
+    overlay._anim = null;
+  }
+
+  /**
+   * Анимация атаки: кубики обеих сторон «катятся» на месте, затем
+   * фиксируются настоящие грани и суммы; баннер показывает итог.
+   * onReveal — момент показа результата (карта переключается на новое
+   * состояние), onDone — после скрытия оверлея.
+   */
+  function dwStartAttackAnim(overlay, map, la, names, onReveal, onDone) {
+    const T = DW_TIMING;
+    const faces = {
+      attack: dwFacesFor(la.attackFaces, la.attackDice, la.attackRoll),
+      defend: dwFacesFor(la.defendFaces, la.defendDice, la.defendRoll),
+    };
+    const from = map.territories[la.from];
+    const to = map.territories[la.to];
+    const anchors = dwAnimAnchors(from, to);
+    overlay.innerHTML = [
+      '<g class="dw-anim-root">',
+      '<rect class="dw-veil" x="0" y="0" width="340" height="350" rx="10"></rect>',
+      '<path class="dw-anim-outline atk" d="' + from.path + '"></path>',
+      '<path class="dw-anim-outline def" d="' + to.path + '"></path>',
+      dwArrowMarkup(anchors.ax, anchors.ay, anchors.dx, anchors.dy),
+      dwRollGroupMarkup(faces.attack, anchors.ax, anchors.ay, 'atk'),
+      dwRollGroupMarkup(faces.defend, anchors.dx, anchors.dy, 'def'),
+      '<g class="dw-anim-banner"><rect x="14" y="6" width="312" height="42" rx="12"></rect>' +
+        '<text class="dw-banner-title" x="170" y="23" text-anchor="middle"></text>' +
+        '<text class="dw-banner-sub" x="170" y="39" text-anchor="middle"></text></g>',
+      '</g>',
+    ].join('');
+    overlay.classList.add('on');
+    const atkGroup = overlay.querySelector('.dw-roll-group.atk');
+    const defGroup = overlay.querySelector('.dw-roll-group.def');
+    const banner = overlay.querySelector('.dw-anim-banner');
+    const titleEl = banner.querySelector('.dw-banner-title');
+    const subEl = banner.querySelector('.dw-banner-sub');
+    titleEl.textContent = dwShortName(names.attacker) + ' → ' + dwShortName(names.defender);
+    subEl.textContent = la.attackDice + ' ' + dwPluralCubes(la.attackDice) + ' против ' +
+      la.defendDice + ' ' + dwPlural(la.defendDice, ['кубика', 'кубиков', 'кубиков']);
+
+    let revealed = false;
+    let finished = false;
+    let tickId = null;
+    const timers = [];
+    const later = (fn, ms) => {
+      const id = setTimeout(fn, ms);
+      timers.push(id);
+      return id;
+    };
+    const rollStep = () => {
+      dwRandomizeRollGroup(atkGroup);
+      dwRandomizeRollGroup(defGroup);
+    };
+    rollStep();
+    tickId = setInterval(rollStep, T.tick);
+    dwSound.play('roll');
+
+    const reveal = () => {
+      if (revealed || finished) return;
+      revealed = true;
+      clearInterval(tickId);
+      dwLockRollGroup(atkGroup, faces.attack, la.attackRoll, la.captured ? 'win' : 'lose');
+      dwLockRollGroup(defGroup, faces.defend, la.defendRoll, la.captured ? 'lose' : 'win');
+      banner.classList.add(la.captured ? 'win' : 'lose');
+      subEl.textContent = (la.captured ? 'Область захвачена! ' : 'Атака отбита. ') + la.attackRoll + ' : ' + la.defendRoll;
+      dwSound.play('lock');
+      if (la.captured) dwSound.play('capture', 0.08);
+      else dwSound.play('repelled', 0.08);
+      if (typeof onReveal === 'function') onReveal();
+    };
+    const finish = (immediate) => {
+      if (finished) return;
+      if (!revealed) reveal();
+      finished = true;
+      timers.forEach(clearTimeout);
+      clearInterval(tickId);
+      overlay.classList.remove('on');
+      if (immediate) {
+        overlay.innerHTML = '';
+        overlay._anim = null;
+        if (typeof onDone === 'function') onDone();
+      } else {
+        setTimeout(() => {
+          if (overlay._anim === handle) {
+            overlay.innerHTML = '';
+            overlay._anim = null;
+          }
+          if (typeof onDone === 'function') onDone();
+        }, T.fade);
+      }
+    };
+    const handle = {
+      fastForward: () => finish(true),
+      cancel: () => {
+        timers.forEach(clearTimeout);
+        clearInterval(tickId);
+        finished = true;
+        overlay.classList.remove('on');
+        overlay.innerHTML = '';
+        if (overlay._anim === handle) overlay._anim = null;
+      },
+      isDone: () => finished,
+    };
+    overlay._anim = handle;
+    later(reveal, T.roll);
+    later(() => finish(false), T.roll + T.reveal);
+    return handle;
+  }
+
+  /** Анимация конца хода: всплывающие «+N» над областями, получившими кубики. */
+  function dwStartEndTurnAnim(overlay, map, la, names, onReveal, onDone) {
+    const T = DW_TIMING;
+    const added = Array.isArray(la.added) ? la.added.filter((a) => a && a.n > 0 && map.territories[a.t]) : [];
+    const parts = ['<g class="dw-anim-root">',
+      '<rect class="dw-veil" x="0" y="0" width="340" height="350" rx="10"></rect>'];
+    added.forEach((a, i) => {
+      const t = map.territories[a.t];
+      parts.push('<g class="dw-gain" style="animation-delay:' + (i * 55) + 'ms" transform="translate(' + t.cx + ' ' + (t.cy - 2) + ')">' +
+        '<circle class="dw-gain-ring" r="16"></circle>' +
+        '<rect class="dw-gain-badge" x="-13" y="-32" width="26" height="15" rx="7.5"></rect>' +
+        '<text class="dw-gain-text" x="0" y="-20.6" text-anchor="middle">+' + a.n + '</text></g>');
+    });
+    parts.push('<g class="dw-anim-banner"><rect x="34" y="6" width="272" height="42" rx="12"></rect>' +
+      '<text class="dw-banner-title" x="170" y="23" text-anchor="middle"></text>' +
+      '<text class="dw-banner-sub" x="170" y="39" text-anchor="middle"></text></g>');
+    parts.push('</g>');
+    overlay.innerHTML = parts.join('');
+    overlay.classList.add('on');
+    overlay.querySelector('.dw-banner-title').textContent =
+      dwShortName(names.player) + ': доход +' + la.bonus + ' ' + dwPluralCubes(la.bonus);
+    let sub = 'Добавлено кубиков: ' + (la.placed || 0);
+    if (la.finished) sub += ' · Партия завершена';
+    else if (names.next) sub += ' · Ход переходит: ' + dwShortName(names.next);
+    overlay.querySelector('.dw-banner-sub').textContent = sub;
+
+    let revealed = false;
+    let finished = false;
+    const timers = [];
+    const reveal = () => {
+      if (revealed || finished) return;
+      revealed = true;
+      dwSound.play('place');
+      if (typeof onReveal === 'function') onReveal();
+    };
+    const finish = (immediate) => {
+      if (finished) return;
+      if (!revealed) reveal();
+      finished = true;
+      timers.forEach(clearTimeout);
+      overlay.classList.remove('on');
+      if (immediate) {
+        overlay.innerHTML = '';
+        overlay._anim = null;
+        if (typeof onDone === 'function') onDone();
+      } else {
+        setTimeout(() => {
+          if (overlay._anim === handle) {
+            overlay.innerHTML = '';
+            overlay._anim = null;
+          }
+          if (typeof onDone === 'function') onDone();
+        }, T.fade);
+      }
+    };
+    const handle = {
+      fastForward: () => finish(true),
+      cancel: () => {
+        timers.forEach(clearTimeout);
+        finished = true;
+        overlay.classList.remove('on');
+        overlay.innerHTML = '';
+        if (overlay._anim === handle) overlay._anim = null;
+      },
+      isDone: () => finished,
+    };
+    overlay._anim = handle;
+    reveal();
+    timers.push(setTimeout(() => finish(false), T.place));
+    return handle;
+  }
+
   /* ---------- Навигация ---------- */
 
   function updateResumeButton() {
@@ -513,7 +1048,11 @@
     const s = state.solo;
     if (s.mode === 'dicewars' && s.dw) {
       const dw = s.dw;
-      if (dw.status === 'finished') {
+      if (dwAnimPending(s.dwAnim)) {
+        setSoloStatus(s.dwAnim.kind === 'attack' ? 'Бросок кубиков…' : 'Начисление дохода…');
+        return;
+      }
+      if (dw.status === 'finished' && !s.dwAnim) {
         if (dw.winner === 0) setSoloStatus('Вы победили! 🎉', 'win');
         else setSoloStatus('Победил ' + (dw.players[dw.winner] ? dw.players[dw.winner].name : 'компьютер'), 'lose');
       } else if (dw.turn === 0) {
@@ -617,6 +1156,11 @@
 
   /* ---------- DiceWars: одиночная игра ---------- */
 
+  function scheduleSoloAI(delay) {
+    clearTimeout(state.aiTimer);
+    state.aiTimer = setTimeout(aiSoloMove, delay);
+  }
+
   function renderSoloDice() {
     const s = state.solo;
     const dw = s.dw;
@@ -632,8 +1176,10 @@
       return;
     }
     const human = 0;
+    const shown = s.dwShown || dw;
+    const anim = s.dwAnim;
     const playing = dw.status === 'playing';
-    const interactive = playing && !s.over && !s.thinking && dw.turn === human;
+    const interactive = playing && !s.over && !s.thinking && !anim && dw.turn === human;
     let selected = -1;
     if (interactive && s.dwSelected >= 0 && dw.owner[s.dwSelected] === human &&
         dw.dice[s.dwSelected] >= 2 && G.getDiceWarsTargets(dw, s.dwSelected).length) {
@@ -641,9 +1187,10 @@
     }
     if (selected < 0) s.dwSelected = -1;
     const targets = selected >= 0 ? G.getDiceWarsTargets(dw, selected) : [];
-    const la = dw.lastAction;
-    const flash = Boolean(la && la.type === 'attack' && la.seq !== s.dwFlashSeq);
-    renderDiceMap(svg, dw, {
+    const la = shown.lastAction;
+    // Подсветка последней атаки держится до следующего действия (в т.ч. после анимации).
+    const flash = Boolean(la && la.type === 'attack' && (!anim || anim.revealed));
+    renderDiceMap(svg, shown, {
       selected,
       targets,
       canSelect: interactive,
@@ -651,27 +1198,88 @@
       flash,
       onTerritory: onSoloDiceTerritory,
     });
-    if (la) s.dwFlashSeq = la.seq;
+    if (flash && la) s.dwFlashSeq = la.seq;
     legend.innerHTML = dwLegendHTML(dw, human);
     endBtn.disabled = !interactive;
 
-    if (dw.status === 'finished') {
+    if (dwAnimPending(anim)) {
+      note.textContent = anim.kind === 'attack' ? 'Бросок кубиков…' : 'Начисление дохода…';
+    } else if (dw.status === 'finished' && !anim) {
       note.textContent = 'Партия завершена. Нажмите «Новая партия», чтобы сыграть ещё раз.';
     } else if (interactive) {
       if (selected >= 0) {
         note.textContent = 'Область выделена. Атакуйте соседнюю чужую область с пунктирной рамкой или выберите другую свою область.';
       } else {
-        note.textContent = dwLastActionText(dw, human) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
+        note.textContent = dwLastActionText(shown, human) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
       }
     } else {
-      note.textContent = dwLastActionText(dw, human) || 'Ход компьютера…';
+      note.textContent = dwLastActionText(shown, human) || 'Ход компьютера…';
     }
+  }
+
+  /**
+   * Показывает новое состояние одиночной партии: атака и конец хода
+   * проигрываются анимацией поверх карты, остальное — сразу.
+   */
+  function presentSoloDice(next, prev) {
+    const s = state.solo;
+    if (s.dwAnim && s.dwAnim.handle) s.dwAnim.handle.cancel();
+    s.dwAnim = null;
+    const la = next.lastAction;
+    const prevShown = s.dwShown || prev;
+    const canAnimate = Boolean(prevShown && la && la.seq === next.actionSeq &&
+      prevShown.actionSeq + 1 === next.actionSeq && (la.type === 'attack' || la.type === 'endTurn'));
+    if (!canAnimate) {
+      s.dwShown = next;
+      s.thinking = next.status === 'playing' && next.turn !== 0;
+      renderSolo();
+      return;
+    }
+    const overlay = $('solo-dw-map-anim');
+    const map = G.getDiceWarsMap(next.seed);
+    const nm = (i) => (i === 0 ? 'Вы' : (next.players[i] ? next.players[i].name : 'Игрок'));
+    const anim = { seq: la.seq, kind: la.type, revealed: false, handle: null };
+    s.dwAnim = anim;
+    s.thinking = next.status === 'playing' && next.turn !== 0;
+    const onReveal = () => {
+      anim.revealed = true;
+      s.dwShown = next;
+      renderSoloDice();
+    };
+    const onDone = () => {
+      if (s.dwAnim !== anim) return;
+      s.dwAnim = null;
+      s.dwShown = next;
+      if (s.dw !== next) {
+        renderSolo();
+        return;
+      }
+      if (next.status === 'finished') {
+        finishSoloDice();
+        return;
+      }
+      s.thinking = next.turn !== 0;
+      if (s.thinking) scheduleSoloAI(DW_TIMING.aiGap);
+      renderSolo();
+    };
+    if (la.type === 'attack') {
+      anim.handle = dwStartAttackAnim(overlay, map, la,
+        { attacker: nm(la.player), defender: nm(la.defender) }, onReveal, onDone);
+    } else {
+      anim.handle = dwStartEndTurnAnim(overlay, map, la,
+        { player: nm(la.player), next: la.nextPlayer != null ? nm(la.nextPlayer) : '' },
+        onReveal, () => {
+          if (!la.finished) dwSound.play(la.nextPlayer === 0 ? 'turn' : 'click');
+          onDone();
+        });
+    }
+    renderSolo();
   }
 
   function onSoloDiceTerritory(id) {
     const s = state.solo;
     const dw = s.dw;
-    if (!dw || s.over || s.thinking || dw.status !== 'playing' || dw.turn !== 0) return;
+    if (!dw || s.over || s.thinking || s.dwAnim || dw.status !== 'playing' || dw.turn !== 0) return;
     if (dw.owner[id] === 0) {
       if (dw.dice[id] >= 2 && G.getDiceWarsTargets(dw, id).length) {
         s.dwSelected = s.dwSelected === id ? -1 : id;
@@ -679,6 +1287,7 @@
         s.dwSelected = -1;
       }
       haptic('impact', 'light');
+      dwSound.play('select');
       renderSolo();
       return;
     }
@@ -687,10 +1296,11 @@
       if (targets.indexOf(id) !== -1) {
         const next = G.diceWarsAttack(dw, 0, s.dwSelected, id);
         if (!next) return;
+        const prev = dw;
         s.dw = next;
         s.dwSelected = -1;
         haptic('impact', 'medium');
-        afterSoloDiceAction();
+        presentSoloDice(next, prev);
       }
     }
   }
@@ -698,13 +1308,14 @@
   function onSoloDiceEndTurn() {
     const s = state.solo;
     const dw = s.dw;
-    if (!dw || s.over || s.thinking || dw.status !== 'playing' || dw.turn !== 0) return;
+    if (!dw || s.over || s.thinking || s.dwAnim || dw.status !== 'playing' || dw.turn !== 0) return;
     const next = G.diceWarsEndTurn(dw, 0);
     if (!next) return;
+    const prev = dw;
     s.dw = next;
     s.dwSelected = -1;
     haptic('impact', 'light');
-    afterSoloDiceAction();
+    presentSoloDice(next, prev);
   }
 
   function finishSoloDice() {
@@ -716,26 +1327,8 @@
     if (dw.winner === 0) s.scores.win++;
     else s.scores.loss++;
     haptic('notification', dw.winner === 0 ? 'success' : 'error');
+    dwSound.play(dw.winner === 0 ? 'victory' : 'defeat');
     renderSolo();
-  }
-
-  function afterSoloDiceAction() {
-    const s = state.solo;
-    const dw = s.dw;
-    if (!dw) return;
-    if (dw.status === 'finished') {
-      finishSoloDice();
-      return;
-    }
-    if (dw.turn === 0) {
-      s.thinking = false;
-      renderSolo();
-      return;
-    }
-    s.thinking = true;
-    renderSolo();
-    clearTimeout(state.aiTimer);
-    state.aiTimer = setTimeout(aiSoloMove, 520);
   }
 
   function finishSoloOrContinue() {
@@ -787,7 +1380,7 @@
     const s = state.solo;
     if (s.mode === 'dicewars') {
       const dw = s.dw;
-      if (!dw || s.over || dw.status !== 'playing') return;
+      if (!dw || s.over || s.dwAnim || dw.status !== 'playing') return;
       if (dw.turn === 0) {
         s.thinking = false;
         renderSolo();
@@ -803,21 +1396,9 @@
         renderSolo();
         return;
       }
+      const prev = dw;
       s.dw = next;
-      if (next.status === 'finished') {
-        finishSoloDice();
-        return;
-      }
-      if (next.turn === 0) {
-        s.thinking = false;
-        haptic('impact', 'light');
-        renderSolo();
-      } else {
-        s.thinking = true;
-        renderSolo();
-        clearTimeout(state.aiTimer);
-        state.aiTimer = setTimeout(aiSoloMove, 560);
-      }
+      presentSoloDice(next, prev);
       return;
     }
 
@@ -848,6 +1429,9 @@
   function startSolo() {
     const s = state.solo;
     clearTimeout(state.aiTimer);
+    if (s.dwAnim && s.dwAnim.handle) s.dwAnim.handle.cancel();
+    s.dwAnim = null;
+    dwClearAnimOverlay($('solo-dw-map-anim'));
     s.dwSelected = -1;
     s.dwFlashSeq = -1;
     if (s.mode === 'dicewars') {
@@ -856,6 +1440,7 @@
       const players = [{ name: 'Вы', isNpc: false }];
       for (let i = 1; i < total; i++) players.push({ name: 'Бот ' + i, isNpc: true });
       s.dw = G.createDiceWarsState({ players });
+      s.dwShown = s.dw;
       s.board = G.createBoard();
       s.nextBoard = null;
       s.last = -1;
@@ -863,10 +1448,11 @@
       s.result = null;
       s.thinking = s.dw.turn !== 0;
       renderSolo();
-      if (s.thinking) state.aiTimer = setTimeout(aiSoloMove, 640);
+      if (s.thinking) scheduleSoloAI(DW_TIMING.aiStart);
       return;
     }
     s.dw = null;
+    s.dwShown = null;
     s.board = s.mode === 'super' ? G.createSuperBoard() : G.createBoard();
     s.nextBoard = null;
     s.last = -1;
@@ -1182,24 +1768,122 @@
     return { text: 'Ход: ' + (current ? current.name : 'соперник'), cls: '' };
   }
 
+  /** Сброс анимации и показанного состояния DiceWars в комнате (выход, реванш, смена комнаты). */
+  function dwResetRoomDiceView() {
+    if (state.roomDwAnim && state.roomDwAnim.handle) state.roomDwAnim.handle.cancel();
+    state.roomDwAnim = null;
+    state.roomDwShown = null;
+    state.roomDwKey = '';
+    state.roomDwSelected = -1;
+    state.roomDwFlashSeq = -1;
+    const overlay = $('room-dw-map-anim');
+    if (overlay) dwClearAnimOverlay(overlay);
+  }
+
+  /**
+   * Синхронизирует показываемое состояние карты с серверным: новое действие
+   * проигрывается анимацией, пропущенные/сброшенные состояния — сразу.
+   */
+  function syncRoomDicePresentation(room) {
+    const target = room.dw;
+    const overlay = $('room-dw-map-anim');
+    let shown = state.roomDwShown;
+    if (!shown || shown.seed !== target.seed || target.actionSeq < shown.actionSeq) {
+      if (state.roomDwAnim && state.roomDwAnim.handle) state.roomDwAnim.handle.cancel();
+      state.roomDwAnim = null;
+      dwClearAnimOverlay(overlay);
+      state.roomDwShown = target;
+      return;
+    }
+    const anim = state.roomDwAnim;
+    if (anim) {
+      if (anim.targetSeq === target.actionSeq) return;
+      // Пока проигрывалось старое действие, пришло новое: тихо доводим старое до конца.
+      state.roomDwAnim = null;
+      state.roomDwShown = anim.target;
+      anim.handle.cancel();
+    }
+    shown = state.roomDwShown;
+    if (target.actionSeq <= shown.actionSeq) return;
+    const la = target.lastAction;
+    const canAnimate = Boolean(la && la.seq === target.actionSeq && shown.actionSeq + 1 === target.actionSeq &&
+      (la.type === 'attack' || la.type === 'endTurn'));
+    if (!canAnimate) {
+      state.roomDwShown = target;
+      return;
+    }
+    startRoomDiceAnim(room, target);
+  }
+
+  function startRoomDiceAnim(room, target) {
+    const overlay = $('room-dw-map-anim');
+    const map = G.getDiceWarsMap(target.seed);
+    const la = target.lastAction;
+    const roomId = room.id;
+    const you = room.youPlayer;
+    const nm = (i) => (i === you ? 'Вы' : (target.players[i] ? target.players[i].name : 'Игрок'));
+    const anim = { targetSeq: target.actionSeq, kind: la.type, revealed: false, target, handle: null };
+    state.roomDwAnim = anim;
+    const onReveal = () => {
+      anim.revealed = true;
+      state.roomDwShown = target;
+      if (state.roomDwAnim === anim && state.room && state.room.id === roomId) renderRoom(state.room);
+    };
+    const onDone = () => {
+      if (state.roomDwAnim !== anim) return;
+      state.roomDwAnim = null;
+      state.roomDwShown = target;
+      if (target.status === 'finished') {
+        dwSound.play(target.winner === you ? 'victory' : 'defeat');
+      }
+      if (state.room && state.room.id === roomId) {
+        renderRoom(state.room);
+      }
+    };
+    if (la.type === 'attack') {
+      anim.handle = dwStartAttackAnim(overlay, map, la,
+        { attacker: nm(la.player), defender: nm(la.defender) }, onReveal, onDone);
+    } else {
+      anim.handle = dwStartEndTurnAnim(overlay, map, la,
+        { player: nm(la.player), next: la.nextPlayer != null ? nm(la.nextPlayer) : '' },
+        onReveal, () => {
+          if (!la.finished) dwSound.play(la.nextPlayer === you ? 'turn' : 'click');
+          onDone();
+        });
+    }
+  }
+
   function renderRoomDice(room) {
     const dw = room.dw;
     const svg = $('room-dw-map');
     const endBtn = $('room-dw-end-turn');
     const note = $('room-dw-note');
+    const overlay = $('room-dw-map-anim');
     if (!dw) {
+      if (state.roomDwAnim && state.roomDwAnim.handle) state.roomDwAnim.handle.cancel();
+      state.roomDwAnim = null;
+      state.roomDwShown = null;
+      dwClearAnimOverlay(overlay);
       svg.innerHTML = '';
       endBtn.disabled = true;
       note.textContent = 'Карта появится, когда в комнату войдут все игроки.';
       return;
     }
     if (state.roomDwKey !== room.id) {
+      if (state.roomDwAnim && state.roomDwAnim.handle) state.roomDwAnim.handle.cancel();
+      state.roomDwAnim = null;
+      state.roomDwShown = null;
+      dwClearAnimOverlay(overlay);
       state.roomDwKey = room.id;
       state.roomDwSelected = -1;
       state.roomDwFlashSeq = -1;
     }
+    syncRoomDicePresentation(room);
+
+    const shown = state.roomDwShown || dw;
+    const anim = state.roomDwAnim;
     const you = room.youPlayer;
-    const yourTurn = room.status === 'playing' && you >= 0 && dw.turn === you;
+    const yourTurn = room.status === 'playing' && you >= 0 && dw.turn === you && !anim;
     let selected = -1;
     if (yourTurn && state.roomDwSelected >= 0 && dw.owner[state.roomDwSelected] === you &&
         dw.dice[state.roomDwSelected] >= 2 && G.getDiceWarsTargets(dw, state.roomDwSelected).length) {
@@ -1207,9 +1891,9 @@
     }
     if (selected < 0) state.roomDwSelected = -1;
     const targets = selected >= 0 ? G.getDiceWarsTargets(dw, selected) : [];
-    const la = dw.lastAction;
-    const flash = Boolean(la && la.type === 'attack' && la.seq !== state.roomDwFlashSeq);
-    renderDiceMap(svg, dw, {
+    const la = shown.lastAction;
+    const flash = Boolean(la && la.type === 'attack' && (!anim || anim.revealed));
+    renderDiceMap(svg, shown, {
       selected,
       targets,
       canSelect: yourTurn,
@@ -1217,19 +1901,21 @@
       flash,
       onTerritory: (id) => onRoomDiceTerritory(room, id),
     });
-    if (la) state.roomDwFlashSeq = la.seq;
+    if (flash && la) state.roomDwFlashSeq = la.seq;
     endBtn.disabled = !yourTurn;
 
-    if (dw.status === 'finished') {
+    if (dwAnimPending(anim)) {
+      note.textContent = anim.kind === 'attack' ? 'Бросок кубиков…' : 'Начисление дохода…';
+    } else if (dw.status === 'finished' && !anim) {
       note.textContent = 'Партия завершена.';
     } else if (yourTurn) {
       if (selected >= 0) {
         note.textContent = 'Область выделена. Атакуйте соседнюю чужую область с пунктирной рамкой или выберите другую свою область.';
       } else {
-        note.textContent = dwLastActionText(dw, you) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
+        note.textContent = dwLastActionText(shown, you) || 'Ваш ход. Выберите свою область с 2 и более кубиками.';
       }
     } else if (la && la.seq) {
-      note.textContent = dwLastActionText(dw, you);
+      note.textContent = dwLastActionText(shown, you);
     } else {
       const cur = dw.players[dw.turn];
       note.textContent = cur ? ((cur.isNpc ? 'Ход компьютера: ' : 'Ход игрока: ') + cur.name) : '';
@@ -1238,7 +1924,7 @@
 
   function onRoomDiceTerritory(room, id) {
     const dw = room.dw;
-    if (!dw || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
+    if (!dw || state.roomDwAnim || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
     const you = room.youPlayer;
     if (dw.owner[id] === you) {
       const cur = state.roomDwSelected;
@@ -1246,6 +1932,7 @@
       else if (dw.dice[id] >= 2 && G.getDiceWarsTargets(dw, id).length) state.roomDwSelected = id;
       else state.roomDwSelected = -1;
       haptic('impact', 'light');
+      dwSound.play('select');
       renderRoom(room);
       return;
     }
@@ -1260,7 +1947,7 @@
 
   function onRoomDiceEndTurn(room) {
     const dw = room.dw;
-    if (!dw || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
+    if (!dw || state.roomDwAnim || room.status !== 'playing' || dw.turn !== room.youPlayer) return;
     state.roomDwSelected = -1;
     haptic('impact', 'light');
     submitDiceAction({ action: 'endTurn' });
@@ -1399,8 +2086,7 @@
     } catch { /* сервер и так отключит при закрытии */ }
     state.room = null;
     state.roomKey = '';
-    state.roomDwSelected = -1;
-    state.roomDwKey = '';
+    dwResetRoomDiceView();
     state.syncPaused = false;
     $('join-box').classList.add('hidden');
     state.selectedRoom = null;
@@ -1483,8 +2169,7 @@
         else {
           state.room = null;
           state.roomKey = '';
-          state.roomDwSelected = -1;
-          state.roomDwKey = '';
+          dwResetRoomDiceView();
           $('join-box').classList.add('hidden');
           state.selectedRoom = null;
           if (state.screen === 'room') {
@@ -1559,8 +2244,7 @@
       } else if (state.room) {
         state.room = null;
         state.roomKey = '';
-        state.roomDwSelected = -1;
-        state.roomDwKey = '';
+        dwResetRoomDiceView();
         $('join-box').classList.add('hidden');
         state.selectedRoom = null;
         if (state.screen === 'room') {
@@ -1597,6 +2281,18 @@
 
   function bindEvents() {
     $('btn-theme').addEventListener('click', toggleTheme);
+    const soundBtn = $('btn-sound');
+    if (soundBtn) {
+      soundBtn.addEventListener('click', () => {
+        dwSound.unlock();
+        dwSound.toggle();
+        dwSyncSoundButton();
+        haptic('impact', 'light');
+      });
+    }
+    // Звук в браузере можно включить только после жеста пользователя.
+    document.addEventListener('pointerdown', () => dwSound.unlock(), { passive: true });
+    dwSyncSoundButton();
     const goMenu = () => showScreen('menu');
     $('btn-home').addEventListener('click', goMenu);
     document.querySelectorAll('.btn-to-menu').forEach((btn) => btn.addEventListener('click', goMenu));
