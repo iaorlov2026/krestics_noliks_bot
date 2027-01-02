@@ -1380,6 +1380,7 @@
     // DiceWars
     DW_MIN_PLAYERS,
     DW_MAX_PLAYERS,
+    DW_MAX_STOCK,
     DW_COLORS,
     DW_VIEW_W,
     DW_VIEW_H,

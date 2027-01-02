@@ -501,6 +501,18 @@
     });
   }
 
+  /**
+   * Бейдж запаса непотраченных кубиков: копится, когда все области игрока
+   * заполнены (по 8 кубиков), и расходуется в начале его следующего хода.
+   */
+  function dwStockMarkup(stock) {
+    const max = Number(G.DW_MAX_STOCK) || 64;
+    const n = Math.max(0, Math.min(max, Math.floor(Number(stock) || 0)));
+    const title = 'Запас непотраченных кубиков: ' + n + ' из ' + max +
+      '. Копится, когда во всех областях уже по 8 кубиков, и расходуется в следующий ход.';
+    return '<span class="dw-stock' + (n > 0 ? ' has' : '') + '" data-stock="' + n + '" title="' + escapeHTML(title) + '">запас ' + n + '</span>';
+  }
+
   /** Строка легенды для одиночной игры (все игроки). */
   function dwLegendHTML(dw, viewerIndex) {
     const stats = G.getDiceWarsStats(dw);
@@ -517,9 +529,12 @@
       if (!p.alive) statsText = 'выбыл';
       else statsText = st.territories + ' обл. · ' + st.dice + ' куб. · +' + st.income;
       html += '<div class="' + cls + '" data-p="' + i + '">' +
+        '<div class="dw-player-top">' +
         '<span class="dw-swatch" style="background:' + dwColor(p.color) + '"></span>' +
         '<span class="dw-player-name">' + escapeHTML(name) + '</span>' +
-        '<span class="dw-player-stats">' + escapeHTML(statsText) + '</span></div>';
+        (p.alive ? dwStockMarkup(st.stock) : '') +
+        '</div>' +
+        '<div class="dw-player-stats">' + escapeHTML(statsText) + '</div></div>';
     }
     return html;
   }
@@ -541,6 +556,7 @@
     }
     if (la.type === 'endTurn') {
       let text = nm(la.player) + ' завершает ход, доход +' + la.bonus + ' к.';
+      if (la.stock > 0) text += ' В запасе: ' + la.stock + ' к.';
       if (la.finished) text += ' Партия завершена.';
       else if (la.nextPlayer != null) text += ' Ход переходит: ' + nm(la.nextPlayer) + '.';
       return text;
@@ -689,14 +705,16 @@
 
   /* ---------- DiceWars: анимация бросков и начисления кубиков ---------- */
 
+  // Неспешный темп: бросок ~0,8 с, показ итога ~0,95 с, начисление ~1,4 с,
+  // пауза перед следующим действием компьютера 0,6 с.
   const DW_TIMING = {
-    tick: 65,
-    roll: 420,
-    reveal: 480,
-    fade: 140,
-    place: 760,
-    aiGap: 160,
-    aiStart: 850,
+    tick: 95,
+    roll: 800,
+    reveal: 950,
+    fade: 220,
+    place: 1400,
+    aiGap: 600,
+    aiStart: 1300,
   };
 
   function dwShortName(name) {
@@ -718,24 +736,51 @@
     return out;
   }
 
+  /** Ширина группы кубиков броска (до 4 в ряд) вместе с боковой гранью. */
+  function dwRollGroupWidth(n) {
+    return Math.min(Math.max(1, n | 0), 4) * 15.5 + 0.75;
+  }
+
   /**
    * Точки для групп кубиков атаки и защиты: центры областей, прижатые к
    * безопасной зоне (не под баннером и не за краем карты) и разведённые
-   * вдоль линии атаки, чтобы стрелка оставалась видимой.
+   * вдоль линии атаки. Если у края карты прижатие «склеивает» точки,
+   * группы дополнительно разводятся по горизонтали или вертикали, чтобы
+   * кубики обеих сторон и стрелка оставались видны.
    */
-  function dwAnimAnchors(from, to) {
-    const clampX = (x) => Math.max(34, Math.min(306, x));
-    const clampY = (y) => Math.max(82, Math.min(294, y));
+  function dwAnimAnchors(from, to, atkCount, defCount) {
+    const wA = dwRollGroupWidth(atkCount);
+    const wD = dwRollGroupWidth(defCount);
+    const clampFor = (x, w) => Math.max(6 + w / 2, Math.min(334 - w / 2, x));
+    const clampY = (y) => Math.max(70, Math.min(306, y));
     const origDx = to.cx - from.cx;
     const origDy = to.cy - from.cy;
     const origLen = Math.sqrt(origDx * origDx + origDy * origDy) || 1;
     const ux = origDx / origLen;
     const uy = origDy / origLen;
     const gap = origLen < 46 ? 13 : Math.min(22, origLen * 0.26);
-    const ax = clampX(clampX(from.cx) - ux * gap);
-    const ay = clampY(clampY(from.cy) - uy * gap);
-    const dx = clampX(clampX(to.cx) + ux * gap);
-    const dy = clampY(clampY(to.cy) + uy * gap);
+    let ax = clampFor(from.cx - ux * gap, wA);
+    let ay = clampY(from.cy - uy * gap);
+    let dx = clampFor(to.cx + ux * gap, wD);
+    let dy = clampY(to.cy + uy * gap);
+    const needX = (wA + wD) / 2 + 8;
+    const needY = 48;
+    if (Math.abs(dx - ax) < needX && Math.abs(dy - ay) < needY) {
+      // Разводим по той оси, что ближе к исходной линии атаки.
+      const preferVertical = Math.abs(origDy) / needY > Math.abs(origDx) / needX;
+      if (preferVertical) {
+        const cy = Math.max(70 + needY / 2, Math.min(306 - needY / 2, (ay + dy) / 2));
+        const atkBottom = origDy < 0; // цель выше — атакующий ниже
+        ay = atkBottom ? cy + needY / 2 : cy - needY / 2;
+        dy = atkBottom ? cy - needY / 2 : cy + needY / 2;
+      } else {
+        const half = Math.max(wA, wD) / 2;
+        const cx = Math.max(6 + half + needX / 2, Math.min(334 - half - needX / 2, (ax + dx) / 2));
+        const atkRight = origDx < 0; // цель левее — атакующий правее
+        ax = atkRight ? cx + needX / 2 : cx - needX / 2;
+        dx = atkRight ? cx - needX / 2 : cx + needX / 2;
+      }
+    }
     return { ax, ay, dx, dy };
   }
 
@@ -836,7 +881,7 @@
     };
     const from = map.territories[la.from];
     const to = map.territories[la.to];
-    const anchors = dwAnimAnchors(from, to);
+    const anchors = dwAnimAnchors(from, to, faces.attack.length, faces.defend.length);
     overlay.innerHTML = [
       '<g class="dw-anim-root">',
       '<rect class="dw-veil" x="0" y="0" width="340" height="350" rx="10"></rect>',
@@ -951,6 +996,7 @@
     overlay.querySelector('.dw-banner-title').textContent =
       dwShortName(names.player) + ': доход +' + la.bonus + ' ' + dwPluralCubes(la.bonus);
     let sub = 'Добавлено кубиков: ' + (la.placed || 0);
+    if (la.stock > 0) sub += ' · запас: ' + la.stock;
     if (la.finished) sub += ' · Партия завершена';
     else if (names.next) sub += ' · Ход переходит: ' + dwShortName(names.next);
     overlay.querySelector('.dw-banner-sub').textContent = sub;
@@ -1727,11 +1773,13 @@
     if (active) cls += ' active';
     if (dead) cls += ' dead';
     if (waiting) cls += ' waiting-card';
+    const showStock = Boolean(dw && !dead && !waiting && stats && stats[index]);
     return '<div class="' + cls + '" data-p="' + index + '">' +
       '<div class="dw-card-top"><span class="dw-swatch" style="background:' + dwColor(index) + '"></span>' +
       '<span class="dw-player-name">' + escapeHTML(name) + '</span>' +
       (tag ? '<span class="player-tag">' + escapeHTML(tag) + '</span>' : '') + '</div>' +
-      '<div class="dw-card-meta">' + escapeHTML(meta) + '</div></div>';
+      '<div class="dw-card-meta"><span class="dw-card-stats">' + escapeHTML(meta) + '</span>' +
+      (showStock ? dwStockMarkup(stats[index].stock) : '') + '</div></div>';
   }
 
   function dwRoomStatus(room) {
