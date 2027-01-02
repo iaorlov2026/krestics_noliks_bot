@@ -19,6 +19,7 @@
     reconnectTimer: null,
     room: null,
     roomKey: '',
+    roomSound: null,
     syncTimer: null,
     syncBusy: false,
     syncPaused: false,
@@ -564,9 +565,9 @@
     return '';
   }
 
-  /* ---------- DiceWars: звук (WebAudio, без внешних файлов) ---------- */
+  /* ---------- Звук всех режимов (WebAudio, без внешних файлов) ---------- */
 
-  const dwSound = (function () {
+  const gameSound = (function () {
     let ctx = null;
     let enabled = true;
     try { enabled = localStorage.getItem('ttt-sound') !== 'off'; } catch { enabled = true; }
@@ -634,6 +635,26 @@
         case 'select':
           tone(c, 620, t, 0.07, 'triangle', 0.06, 780);
           break;
+        // Крестики-нолики: X — короткий чёткий щелчок, O — мягкий округлый тон.
+        case 'mark-x':
+          noise(c, t, 0.03, 0.075, 2600);
+          tone(c, 760, t, 0.075, 'triangle', 0.12, 540);
+          tone(c, 380, t + 0.005, 0.07, 'sine', 0.055, 300);
+          break;
+        case 'mark-o':
+          noise(c, t, 0.02, 0.025, 1800);
+          tone(c, 523.25, t, 0.13, 'sine', 0.14, 466);
+          tone(c, 784, t + 0.008, 0.09, 'sine', 0.05, 698);
+          break;
+        // Малое поле супер-крестиков закрыто: короткий перезвон или нейтральный тон при ничьей.
+        case 'local-win':
+          [659.25, 830.61, 987.77].forEach((f, i) => tone(c, f, t + i * 0.065, 0.17, 'triangle', 0.1));
+          tone(c, 329.63, t, 0.16, 'sine', 0.05);
+          break;
+        case 'local-draw':
+          tone(c, 392, t, 0.12, 'sine', 0.08);
+          tone(c, 392, t + 0.11, 0.14, 'sine', 0.06);
+          break;
         case 'tick':
           noise(c, t, 0.03, 0.045, 1500 + Math.random() * 1400);
           break;
@@ -670,6 +691,16 @@
         case 'defeat':
           [392, 329.63, 261.63, 196].forEach((f, i) => tone(c, f, t + i * 0.13, 0.28, 'sine', 0.09));
           break;
+        case 'draw':
+          [493.88, 440, 392].forEach((f, i) => tone(c, f, t + i * 0.13, 0.24, 'sine', 0.09));
+          break;
+        case 'start':
+          [523.25, 659.25].forEach((f, i) => tone(c, f, t + i * 0.09, 0.15, 'triangle', 0.075));
+          break;
+        case 'error':
+          tone(c, 190, t, 0.11, 'sawtooth', 0.055, 140);
+          tone(c, 160, t + 0.09, 0.13, 'sawtooth', 0.045, 110);
+          break;
         default:
           break;
       }
@@ -693,14 +724,24 @@
     };
   })();
 
-  function dwSyncSoundButton() {
+  function syncSoundButton() {
     const btn = $('btn-sound');
     if (!btn) return;
-    const on = dwSound.isEnabled();
+    const on = gameSound.isEnabled();
     btn.textContent = on ? '🔊' : '🔇';
     btn.title = on ? 'Выключить звук' : 'Включить звук';
     btn.setAttribute('aria-label', on ? 'Выключить звук' : 'Включить звук');
     btn.classList.toggle('off', !on);
+  }
+
+  function markSoundFor(symbol) {
+    return symbol === 'X' ? 'mark-x' : 'mark-o';
+  }
+
+  /** Звук исхода партии в крестиках (winner — 'X' | 'O' | 'draw'). */
+  function resultSoundFor(winner, me) {
+    if (winner === 'draw') return 'draw';
+    return winner === me ? 'victory' : 'defeat';
   }
 
   /* ---------- DiceWars: анимация бросков и начисления кубиков ---------- */
@@ -920,7 +961,7 @@
     };
     rollStep();
     tickId = setInterval(rollStep, T.tick);
-    dwSound.play('roll');
+    gameSound.play('roll');
 
     const reveal = () => {
       if (revealed || finished) return;
@@ -930,9 +971,9 @@
       dwLockRollGroup(defGroup, faces.defend, la.defendRoll, la.captured ? 'lose' : 'win');
       banner.classList.add(la.captured ? 'win' : 'lose');
       subEl.textContent = (la.captured ? 'Область захвачена! ' : 'Атака отбита. ') + la.attackRoll + ' : ' + la.defendRoll;
-      dwSound.play('lock');
-      if (la.captured) dwSound.play('capture', 0.08);
-      else dwSound.play('repelled', 0.08);
+      gameSound.play('lock');
+      if (la.captured) gameSound.play('capture', 0.08);
+      else gameSound.play('repelled', 0.08);
       if (typeof onReveal === 'function') onReveal();
     };
     const finish = (immediate) => {
@@ -1007,7 +1048,7 @@
     const reveal = () => {
       if (revealed || finished) return;
       revealed = true;
-      dwSound.play('place');
+      gameSound.play('place');
       if (typeof onReveal === 'function') onReveal();
     };
     const finish = (immediate) => {
@@ -1315,7 +1356,7 @@
       anim.handle = dwStartEndTurnAnim(overlay, map, la,
         { player: nm(la.player), next: la.nextPlayer != null ? nm(la.nextPlayer) : '' },
         onReveal, () => {
-          if (!la.finished) dwSound.play(la.nextPlayer === 0 ? 'turn' : 'click');
+          if (!la.finished) gameSound.play(la.nextPlayer === 0 ? 'turn' : 'click');
           onDone();
         });
     }
@@ -1333,7 +1374,7 @@
         s.dwSelected = -1;
       }
       haptic('impact', 'light');
-      dwSound.play('select');
+      gameSound.play('select');
       renderSolo();
       return;
     }
@@ -1373,13 +1414,44 @@
     if (dw.winner === 0) s.scores.win++;
     else s.scores.loss++;
     haptic('notification', dw.winner === 0 ? 'success' : 'error');
-    dwSound.play(dw.winner === 0 ? 'victory' : 'defeat');
+    gameSound.play(dw.winner === 0 ? 'victory' : 'defeat');
     renderSolo();
   }
 
-  function finishSoloOrContinue() {
+  /**
+   * Звуки хода в крестиках (в т.ч. супер): знак X/O, закрытие малого поля
+   * и, если ход завершил партию, мелодия исхода. moveCtx — { symbol, beforeView }
+   * для только что сделанного хода (beforeView — вид супер-поля до хода).
+   */
+  function playSoloTttSounds(moveCtx, result) {
+    const s = state.solo;
+    const ctx = moveCtx || {};
+    if (ctx.symbol === 'X' || ctx.symbol === 'O') {
+      gameSound.play(markSoundFor(ctx.symbol));
+    }
+    if (s.mode === 'super' && ctx.beforeView) {
+      const afterView = G.getSuperView(s.board, s.nextBoard);
+      let closed = null;
+      for (let b = 0; b < 9; b++) {
+        if (!ctx.beforeView.localResults[b] && afterView.localResults[b]) {
+          closed = afterView.localResults[b];
+          break;
+        }
+      }
+      // Если ход сразу завершил всю партию, звучит только мелодия исхода.
+      if (closed && !result) {
+        gameSound.play(closed.winner === 'draw' ? 'local-draw' : 'local-win', 0.09);
+      }
+    }
+    if (result) {
+      gameSound.play(resultSoundFor(result.winner, s.human), 0.22);
+    }
+  }
+
+  function finishSoloOrContinue(moveCtx) {
     const s = state.solo;
     const result = soloGameResult();
+    playSoloTttSounds(moveCtx, result);
     if (result) {
       s.over = true;
       s.result = result;
@@ -1406,7 +1478,9 @@
     const s = state.solo;
     if (s.over || s.thinking || soloTurn() !== s.human) return;
 
+    let beforeView = null;
     if (s.mode === 'super') {
+      beforeView = G.getSuperView(s.board, s.nextBoard);
       const res = G.applySuperMove(s.board, s.nextBoard, index, s.human);
       if (!res) return;
       s.board = res.board;
@@ -1419,7 +1493,7 @@
     }
     s.last = index;
     haptic('impact', 'light');
-    finishSoloOrContinue();
+    finishSoloOrContinue({ symbol: s.human, beforeView });
   }
 
   function aiSoloMove() {
@@ -1452,7 +1526,9 @@
     if (s.over) return;
     const ai = G.other(s.human);
     let index;
+    let beforeView = null;
     if (s.mode === 'super') {
+      beforeView = G.getSuperView(s.board, s.nextBoard);
       index = G.chooseSuperAIMove(s.board, s.nextBoard, ai, s.difficulty);
       const res = index >= 0 ? G.applySuperMove(s.board, s.nextBoard, index, ai) : null;
       if (!res) {
@@ -1469,7 +1545,7 @@
     }
     s.last = index;
     haptic('impact', 'light');
-    finishSoloOrContinue();
+    finishSoloOrContinue({ symbol: ai, beforeView });
   }
 
   function startSolo() {
@@ -1506,6 +1582,7 @@
     s.result = null;
     s.thinking = s.human === 'O';
     renderSolo();
+    gameSound.play('start');
     if (s.thinking) {
       state.aiTimer = setTimeout(aiSoloMove, 380);
     }
@@ -1882,7 +1959,7 @@
       state.roomDwAnim = null;
       state.roomDwShown = target;
       if (target.status === 'finished') {
-        dwSound.play(target.winner === you ? 'victory' : 'defeat');
+        gameSound.play(target.winner === you ? 'victory' : 'defeat');
       }
       if (state.room && state.room.id === roomId) {
         renderRoom(state.room);
@@ -1895,7 +1972,7 @@
       anim.handle = dwStartEndTurnAnim(overlay, map, la,
         { player: nm(la.player), next: la.nextPlayer != null ? nm(la.nextPlayer) : '' },
         onReveal, () => {
-          if (!la.finished) dwSound.play(la.nextPlayer === you ? 'turn' : 'click');
+          if (!la.finished) gameSound.play(la.nextPlayer === you ? 'turn' : 'click');
           onDone();
         });
     }
@@ -1980,7 +2057,7 @@
       else if (dw.dice[id] >= 2 && G.getDiceWarsTargets(dw, id).length) state.roomDwSelected = id;
       else state.roomDwSelected = -1;
       haptic('impact', 'light');
-      dwSound.play('select');
+      gameSound.play('select');
       renderRoom(room);
       return;
     }
@@ -2101,6 +2178,64 @@
     updateResumeButton();
   }
 
+  /* ---------- Звуки онлайн-партий (крестики, супер и DiceWars) ---------- */
+
+  function snapshotRoomSound(room) {
+    return {
+      roomId: room.id,
+      movesCount: room.movesCount || 0,
+      lastMove: typeof room.lastMove === 'number' ? room.lastMove : -1,
+      status: room.status,
+      winner: room.winner || null,
+      board: room.mode !== 'dicewars' && Array.isArray(room.board) ? room.board.slice() : null,
+      nextBoard: room.mode === 'super' && Array.isArray(room.nextBoard) ? room.nextBoard.slice() : null,
+    };
+  }
+
+  /**
+   * Звуковое сопровождение нового состояния комнаты: ход (знак X/O),
+   * закрытие малого поля в супер-режиме, старт партии/реванша и исход партии.
+   * silent=true — только запомнить состояние (вход в комнату, экран меню).
+   */
+  function updateRoomSounds(room, silent) {
+    const prev = state.roomSound;
+    const snap = snapshotRoomSound(room);
+    state.roomSound = snap;
+    if (silent || room.mode === 'dicewars') return;
+    if (!prev || prev.roomId !== room.id) {
+      // Первый вход в комнату: если партия уже стартует с нуля ходов
+      // (например, второй игрок только что вошёл) — звучит тон начала.
+      if (room.status === 'playing' && snap.movesCount === 0) gameSound.play('start');
+      return;
+    }
+    const mySymbol = room.you ? room.you.symbol : null;
+    // Старт новой партии: из ожидания игрока или после реванша.
+    if (room.status === 'playing' && (prev.status !== 'playing' || snap.movesCount < prev.movesCount)) {
+      gameSound.play('start');
+      return;
+    }
+    if (snap.movesCount > prev.movesCount && snap.lastMove >= 0 && Array.isArray(snap.board)) {
+      const symbol = snap.board[snap.lastMove];
+      if (symbol === 'X' || symbol === 'O') gameSound.play(markSoundFor(symbol));
+      const finishedNow = room.status === 'finished' && Boolean(snap.winner);
+      if (room.mode === 'super' && prev.board && !finishedNow) {
+        const beforeView = G.getSuperView(prev.board, prev.nextBoard);
+        const afterView = G.getSuperView(snap.board, snap.nextBoard);
+        for (let b = 0; b < 9; b++) {
+          if (!beforeView.localResults[b] && afterView.localResults[b]) {
+            gameSound.play(afterView.localResults[b].winner === 'draw' ? 'local-draw' : 'local-win', 0.09);
+            break;
+          }
+        }
+      }
+      if (finishedNow) gameSound.play(resultSoundFor(snap.winner, mySymbol), 0.22);
+      return;
+    }
+    if (prev.status === 'playing' && room.status === 'finished' && snap.winner) {
+      gameSound.play(resultSoundFor(snap.winner, mySymbol));
+    }
+  }
+
   function enterRoom(room) {
     if (!room) return;
     const version = Number(room.version) || 0;
@@ -2121,10 +2256,12 @@
     if (state.screen === 'menu' && !(wasWaiting && room.status === 'playing')) {
       // Если пользователь отошёл в меню, не дёргаем экран на каждый ход,
       // но при начале партии возвращаем к доске.
+      updateRoomSounds(room, true);
       updateResumeButton();
       return;
     }
     showScreen('room');
+    updateRoomSounds(room);
   }
 
   async function leaveRoom() {
@@ -2134,6 +2271,7 @@
     } catch { /* сервер и так отключит при закрытии */ }
     state.room = null;
     state.roomKey = '';
+    state.roomSound = null;
     dwResetRoomDiceView();
     state.syncPaused = false;
     $('join-box').classList.add('hidden');
@@ -2158,6 +2296,7 @@
     } catch (err) {
       toast(err.message);
       haptic('notification', 'error');
+      gameSound.play('error');
       syncRoomState(true);
     }
   }
@@ -2173,6 +2312,7 @@
     } catch (err) {
       toast(err.message);
       haptic('notification', 'error');
+      gameSound.play('error');
       state.roomDwSelected = -1;
       if (state.room) renderRoom(state.room);
       syncRoomState(true);
@@ -2217,6 +2357,7 @@
         else {
           state.room = null;
           state.roomKey = '';
+          state.roomSound = null;
           dwResetRoomDiceView();
           $('join-box').classList.add('hidden');
           state.selectedRoom = null;
@@ -2292,6 +2433,7 @@
       } else if (state.room) {
         state.room = null;
         state.roomKey = '';
+        state.roomSound = null;
         dwResetRoomDiceView();
         $('join-box').classList.add('hidden');
         state.selectedRoom = null;
@@ -2332,15 +2474,15 @@
     const soundBtn = $('btn-sound');
     if (soundBtn) {
       soundBtn.addEventListener('click', () => {
-        dwSound.unlock();
-        dwSound.toggle();
-        dwSyncSoundButton();
+        gameSound.unlock();
+        gameSound.toggle();
+        syncSoundButton();
         haptic('impact', 'light');
       });
     }
     // Звук в браузере можно включить только после жеста пользователя.
-    document.addEventListener('pointerdown', () => dwSound.unlock(), { passive: true });
-    dwSyncSoundButton();
+    document.addEventListener('pointerdown', () => gameSound.unlock(), { passive: true });
+    syncSoundButton();
     const goMenu = () => showScreen('menu');
     $('btn-home').addEventListener('click', goMenu);
     document.querySelectorAll('.btn-to-menu').forEach((btn) => btn.addEventListener('click', goMenu));
